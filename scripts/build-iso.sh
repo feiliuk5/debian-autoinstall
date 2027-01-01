@@ -81,16 +81,23 @@ fi
 echo "[iso] xorriso 新增/覆盖条目数: $(grep -c 'Added' "$WORK/xorriso-repack.log" || true)"
 tail -n 4 "$WORK/xorriso-repack.log"
 
-# 6.1) 校验产物里真的带上了注入内容与 UEFI 引导
+# 6.1) 校验产物里真的带上了注入内容与 UEFI 引导（从产物 ISO 里提取回来检查）
 POOL_DEBS=$(ls "$ROOT/build/extra/pool"/*.deb | wc -l)
-ISO_DEBS=$(xorriso -indev "$OUT" -find /extra/pool -name '*.deb' 2>/dev/null | wc -l)
+ISO_DEBS=$(xorriso -osirrox on -indev "$OUT" -find /extra/pool -name '*.deb' 2>/dev/null | wc -l)
 [ "$ISO_DEBS" -eq "$POOL_DEBS" ] || { echo "产物校验失败：ISO 内 .deb 数 $ISO_DEBS != 离线池 $POOL_DEBS"; exit 1; }
-xorriso -osirrox on -indev "$OUT" -cat /preseed.cfg 2>/dev/null | grep -q 'partman/early_command' || { echo "产物校验失败：ISO 内缺少 preseed.cfg"; exit 1; }
-GRUB_HAS=0
-while IFS= read -r g; do
-  if xorriso -osirrox on -indev "$OUT" -cat "$g" 2>/dev/null | grep -q 'preseed/file=/cdrom/preseed.cfg'; then GRUB_HAS=1; fi
-done < <(xorriso -indev "$OUT" -find /boot/grub -name '*.cfg' 2>/dev/null)
-[ "$GRUB_HAS" -eq 1 ] || { echo "产物校验失败：ISO 内 GRUB 配置未带自动安装参数"; exit 1; }
+VERIFY="$WORK/verify"; rm -rf "$VERIFY"; mkdir -p "$VERIFY"
+if ! xorriso -osirrox on -indev "$OUT" -extract /preseed.cfg "$VERIFY/preseed.cfg" >/dev/null 2>&1; then
+  echo "产物校验失败：无法从 ISO 提取 /preseed.cfg"; exit 1
+fi
+grep -q 'partman/early_command' "$VERIFY/preseed.cfg" || { echo "产物校验失败：ISO 内 preseed.cfg 内容不对"; exit 1; }
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  mkdir -p "$VERIFY/$(dirname "$rel")"
+  if ! xorriso -osirrox on -indev "$OUT" -extract "/$rel" "$VERIFY/$rel" >/dev/null 2>&1; then
+    echo "产物校验失败：无法从 ISO 提取 /$rel"; exit 1
+  fi
+done < "$PATCHED_LIST"
+grep -rq 'preseed/file=/cdrom/preseed.cfg' "$VERIFY" || { echo "产物校验失败：ISO 内 GRUB 配置未带自动安装参数"; exit 1; }
 xorriso -indev "$OUT" -report_el_torito plain 2>/dev/null | grep -qi 'efi' || { echo "产物校验失败：输出 ISO 缺少 UEFI 引导条目"; exit 1; }
 echo "[iso] 产物自检通过：preseed/extra/池(${ISO_DEBS} debs)/GRUB/UEFI 引导均在位"
 
