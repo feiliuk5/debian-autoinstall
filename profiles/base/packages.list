@@ -3,6 +3,7 @@
 # 构建时也可以通过 workflow 的 extra_packages 临时追加
 
 # ---- 基础工具 ----
+# 注意：trixie 里 dnsutils 是虚包（由 bind9-dnsutils 提供），清单必须写真实包名
 ca-certificates
 curl
 wget
@@ -19,7 +20,7 @@ tree
 lsof
 strace
 bash-completion
-dnsutils
+bind9-dnsutils
 net-tools
 python3
 sudo
