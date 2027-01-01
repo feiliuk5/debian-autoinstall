@@ -47,6 +47,7 @@ cp -a "profiles/$PROFILE/overlay/." "$BUILD/extra/overlay/"
 # 3) 运行时 flags（guard.sh / post.sh 会 source）
 {
   echo "PROFILE=$PROFILE"
+  echo "PROFILE_DESC=\"${PROFILE_DESC:-}\""
   echo "SUITE=$DEBIAN_SUITE"
   echo "HOSTNAME=$HOSTNAME"
   echo "USERNAME=$USERNAME"

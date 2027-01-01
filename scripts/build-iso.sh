@@ -52,6 +52,8 @@ while IFS= read -r rel; do
   echo "$rel" >> "$PATCHED_LIST"
 done <<< "$LIST"
 
+if [ -f "$WORK/iso-in/install.amd/initrd.gz" ]; then echo "[iso] 文本安装器 /install.amd/initrd.gz 存在，GTK 菜单项已改写为文本模式"; else echo "[iso] 警告：未找到 /install.amd/initrd.gz，保留原 initrd；安装器菜单可能仍是图形版"; fi
+
 if ! grep -rq 'preseed/file=/cdrom/preseed.cfg' "$WORK/iso-in/boot"; then
   echo "GRUB 配置补丁未生效（没找到 /install.amd/vmlinuz 的 linux 行），终止"; exit 1
 fi
@@ -71,13 +73,27 @@ while IFS= read -r rel; do
   cp "$WORK/iso-in/$rel" "$WORK/iso-mod/$rel"
 done < "$PATCHED_LIST"
 
-# 6) 重打包：以原盘为底座，replay 引导布局，再覆盖上增量树
+# 6) 重打包：以原盘为底座，replay 引导布局，再用 -update_r 递归覆盖增量树
 OUT="$DIST/$(basename "${ISO_PATH%.iso}")-autoinstall-${PROFILE}-r${RUN_NUMBER:-local}.iso"
 echo "[iso] 重打包 -> $OUT"
-if ! xorriso -indev "$ISO_PATH" -outdev "$OUT" -boot_image any replay -update "$WORK/iso-mod" / > "$WORK/xorriso-repack.log" 2>&1; then
+if ! xorriso -indev "$ISO_PATH" -outdev "$OUT" -boot_image any replay -update_r "$WORK/iso-mod" / > "$WORK/xorriso-repack.log" 2>&1; then
   tail -n 30 "$WORK/xorriso-repack.log"; exit 1
 fi
-tail -n 5 "$WORK/xorriso-repack.log"
+echo "[iso] xorriso 更新条目数: $(grep -c 'Updating' "$WORK/xorriso-repack.log" || true)"
+tail -n 3 "$WORK/xorriso-repack.log"
+
+# 6.1) 校验产物里真的带上了注入内容与 UEFI 引导
+POOL_DEBS=$(ls "$ROOT/build/extra/pool"/*.deb | wc -l)
+ISO_DEBS=$(xorriso -indev "$OUT" -find /extra/pool -name '*.deb' 2>/dev/null | wc -l)
+[ "$ISO_DEBS" -eq "$POOL_DEBS" ] || { echo "产物校验失败：ISO 内 .deb 数 $ISO_DEBS != 离线池 $POOL_DEBS"; exit 1; }
+xorriso -indev "$OUT" -cat /preseed.cfg 2>/dev/null | grep -q 'partman/early_command' || { echo "产物校验失败：ISO 内缺少 preseed.cfg"; exit 1; }
+GRUB_HAS=0
+while IFS= read -r g; do
+  if xorriso -indev "$OUT" -cat "$g" 2>/dev/null | grep -q 'preseed/file=/cdrom/preseed.cfg'; then GRUB_HAS=1; fi
+done < <(xorriso -indev "$OUT" -find /boot/grub -name '*.cfg' 2>/dev/null)
+[ "$GRUB_HAS" -eq 1 ] || { echo "产物校验失败：ISO 内 GRUB 配置未带自动安装参数"; exit 1; }
+xorriso -indev "$OUT" -report_el_torito plain 2>/dev/null | grep -qi 'efi' || { echo "产物校验失败：输出 ISO 缺少 UEFI 引导条目"; exit 1; }
+echo "[iso] 产物自检通过：preseed/extra/池(${ISO_DEBS} debs)/GRUB/UEFI 引导均在位"
 
 # 7) 校验文件与 BUILDINFO
 ( cd "$DIST" && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
