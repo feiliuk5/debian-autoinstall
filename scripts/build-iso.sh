@@ -78,17 +78,17 @@ done < "$PATCHED_LIST"
 if ! xorriso "${MAP_ARGS[@]}" > "$WORK/xorriso-repack.log" 2>&1; then
   tail -n 30 "$WORK/xorriso-repack.log"; exit 1
 fi
-echo "[iso] xorriso 新增/覆盖条目数: $(grep -c 'Added/overwrote' "$WORK/xorriso-repack.log" || true)"
+echo "[iso] xorriso 新增/覆盖条目数: $(grep -c 'Added' "$WORK/xorriso-repack.log" || true)"
 tail -n 4 "$WORK/xorriso-repack.log"
 
 # 6.1) 校验产物里真的带上了注入内容与 UEFI 引导
 POOL_DEBS=$(ls "$ROOT/build/extra/pool"/*.deb | wc -l)
 ISO_DEBS=$(xorriso -indev "$OUT" -find /extra/pool -name '*.deb' 2>/dev/null | wc -l)
 [ "$ISO_DEBS" -eq "$POOL_DEBS" ] || { echo "产物校验失败：ISO 内 .deb 数 $ISO_DEBS != 离线池 $POOL_DEBS"; exit 1; }
-xorriso -indev "$OUT" -cat /preseed.cfg 2>/dev/null | grep -q 'partman/early_command' || { echo "产物校验失败：ISO 内缺少 preseed.cfg"; exit 1; }
+xorriso -osirrox on -indev "$OUT" -cat /preseed.cfg 2>/dev/null | grep -q 'partman/early_command' || { echo "产物校验失败：ISO 内缺少 preseed.cfg"; exit 1; }
 GRUB_HAS=0
 while IFS= read -r g; do
-  if xorriso -indev "$OUT" -cat "$g" 2>/dev/null | grep -q 'preseed/file=/cdrom/preseed.cfg'; then GRUB_HAS=1; fi
+  if xorriso -osirrox on -indev "$OUT" -cat "$g" 2>/dev/null | grep -q 'preseed/file=/cdrom/preseed.cfg'; then GRUB_HAS=1; fi
 done < <(xorriso -indev "$OUT" -find /boot/grub -name '*.cfg' 2>/dev/null)
 [ "$GRUB_HAS" -eq 1 ] || { echo "产物校验失败：ISO 内 GRUB 配置未带自动安装参数"; exit 1; }
 xorriso -indev "$OUT" -report_el_torito plain 2>/dev/null | grep -qi 'efi' || { echo "产物校验失败：输出 ISO 缺少 UEFI 引导条目"; exit 1; }
