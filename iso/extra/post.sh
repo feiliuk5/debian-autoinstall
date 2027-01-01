@@ -2,11 +2,22 @@
 # 运行时机：d-i late_command，在已安装系统的 chroot 内执行（in-target sh /opt/autoinstall/post.sh）。
 # 目标：用 ISO 内自带的离线 deb 池安装全部软件、写入习惯配置、写好未来联网用的国内源。
 set -eu
+export DEBIAN_FRONTEND=noninteractive
 
 A=/opt/autoinstall
 log() { echo "[post] $*"; }
 
 . "$A/flags"
+
+# 0) chroot 里不要让维护脚本真的去启动/重启服务（否则 invoke-rc.d 可能失败把 apt 带崩）
+POLICY_ADDED=0
+if [ ! -e /usr/sbin/policy-rc.d ]; then
+  printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+  chmod 0755 /usr/sbin/policy-rc.d
+  POLICY_ADDED=1
+fi
+cleanup_policy() { [ "$POLICY_ADDED" = "1" ] && rm -f /usr/sbin/policy-rc.d || true; }
+trap cleanup_policy EXIT
 
 # 1) 只挂本地离线源
 rm -f /etc/apt/sources.list
@@ -20,7 +31,9 @@ PKGS="$(tr '\n' ' ' < "$A/chroot-packages")"
 # Debian 没有 task-standard 元包：standard 任务 = 池里所有 Priority: standard 的包
 STANDARD="$(apt-cache dumpavail | awk -v RS="" '{p="";a="";pr=""; for(i=1;i<=NF;i++){ if($i=="Package:") p=$(i+1); else if($i=="Architecture:") a=$(i+1); else if($i=="Priority:") pr=$(i+1)} if(pr=="standard" && (a=="amd64"||a=="all")) print p}' | sort -u | tr '\n' ' ')"
 log "installing standard=$(echo $STANDARD | wc -w) + requested=$(echo $PKGS | wc -w)"
-apt-get install -y $STANDARD $PKGS
+apt-get install -y \
+  -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+  $STANDARD $PKGS
 
 # 3) 主机名
 echo "$HOSTNAME" > /etc/hostname
@@ -31,9 +44,13 @@ else
 fi
 
 # 4) 语言环境
-sed -i "s/^# *${LOCALE} /${LOCALE} /" /etc/locale.gen
-locale-gen
-update-locale LANG="$LOCALE"
+if [ -f /etc/locale.gen ] && command -v locale-gen >/dev/null 2>&1; then
+  sed -i "s/^# *${LOCALE}[[:space:]]/${LOCALE} /" /etc/locale.gen
+  locale-gen
+  update-locale LANG="$LOCALE"
+else
+  log "警告：locale.gen / locale-gen 不可用，跳过 $LOCALE 生成"
+fi
 
 # 5) 用户加入 sudo 组（安装器阶段 sudo 还没装，补上）
 if getent group sudo >/dev/null 2>&1; then
@@ -78,6 +95,8 @@ EOF
 # 9) 启用服务（chroot 内只 enable，首次开机才真正运行）
 systemctl enable ssh >/dev/null 2>&1 || true
 systemctl enable fail2ban >/dev/null 2>&1 || true
+[ "${TAILSCALE:-0}" = "1" ] && { systemctl enable tailscaled >/dev/null 2>&1 || true; } || true
+[ "${HEADSCALE:-0}" = "1" ] && { systemctl enable headscale >/dev/null 2>&1 || true; } || true
 if [ -f /etc/frp/frpc.toml ]; then
   systemctl enable frpc >/dev/null 2>&1 || true
 fi

@@ -18,6 +18,11 @@ on:
         required: false
         default: true
         type: boolean
+      smoke:
+        description: '发布前先用 QEMU 跑一遍无人值守安装冒烟测试（通过才发布）'
+        required: false
+        default: true
+        type: boolean
   push:
     tags: ['v*']
 
@@ -31,11 +36,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     env:
       PROFILE: ${{ inputs.profile || 'base' }}
       EXTRA_PACKAGES: ${{ inputs.extra_packages || '' }}
       PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+      SMOKE: ${{ github.event_name == 'push' || inputs.smoke }}
+      SMOKE_TIMEOUT_MINUTES: '75'
       RUN_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +116,31 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq xorriso
           bash scripts/build-iso.sh
+
+      - name: 安装 QEMU 冒烟测试依赖
+        if: env.SMOKE == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf socat kpartx netpbm
+          echo "kvm: $(ls -l /dev/kvm 2>/dev/null || echo '不可用，将用 TCG 软件模拟')"
+
+      - name: QEMU 无人值守冒烟测试（无网络/空盘/装完自动关机 + 磁盘内容校验）
+        if: env.SMOKE == 'true'
+        run: bash scripts/smoke-qemu.sh dist/*.iso
+
+      - name: 上传冒烟测试日志（排查用）
+        if: always() && env.SMOKE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-run${{ github.run_number }}
+          path: |
+            work-smoke/summary.txt
+            work-smoke/qemu.log
+            work-smoke/serial.log
+            work-smoke/qemu-debug.log
+            work-smoke/screens/*.png
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 发布 Release
         if: env.PUBLISH == 'true'

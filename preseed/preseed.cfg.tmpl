@@ -57,6 +57,7 @@ d-i popularity-contest/participate boolean false
 # ---------- 引导 ----------
 d-i grub-installer/only_debian boolean true
 d-i grub-installer/with_other_os boolean true
+d-i grub-installer/force-efi-extra-removable boolean false
 
 # ---------- 收尾：装完直接关机 ----------
 d-i finish-install/reboot_in_progress note

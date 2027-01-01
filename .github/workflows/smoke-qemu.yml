@@ -1,0 +1,62 @@
+name: smoke-qemu
+
+# 手动对任意已发布（或 Release 里已有）的 ISO 跑一遍 QEMU 冒烟安装测试，不需要重新构建。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要测试的 Release tag（如 auto-base-20270101-r6）'
+        required: true
+        type: string
+      timeout_minutes:
+        description: 'QEMU 最长等待分钟数'
+        required: false
+        default: '60'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 QEMU 与校验工具
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 ovmf socat kpartx netpbm xorriso
+          echo "kvm: $(ls -l /dev/kvm 2>/dev/null || echo '不可用，将用 TCG 软件模拟')"
+          ls /usr/share/OVMF 2>/dev/null | head -10 || true
+
+      - name: 从 Release 下载 ISO 并核对 SHA256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p smoke-input
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.iso' --pattern '*.sha256' --dir smoke-input
+          cd smoke-input && sha256sum -c *.sha256
+
+      - name: QEMU 无人值守冒烟安装测试
+        env:
+          SMOKE_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        run: |
+          ISO=$(ls smoke-input/*.iso | head -n 1)
+          bash scripts/smoke-qemu.sh "$ISO"
+
+      - name: 上传测试日志与失败截图
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-qemu-${{ github.run_number }}
+          path: |
+            work-smoke/summary.txt
+            work-smoke/qemu.log
+            work-smoke/serial.log
+            work-smoke/qemu-debug.log
+            work-smoke/screens/*.png
+          if-no-files-found: ignore
+          retention-days: 14
