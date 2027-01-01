@@ -22,6 +22,7 @@ d-i clock-setup/ntp boolean false
 
 # ---------- 镜像源：不使用网络镜像，也不把 cdrom 写进目标系统源；安全源也不碰（离线装，不联网升级）----------
 d-i apt-setup/use_mirror boolean false
+d-i apt-setup/no_mirror boolean true
 d-i apt-setup/services-select select none
 d-i apt-setup/cdrom/set-first boolean false
 d-i apt-setup/disable-cdrom-entries boolean true
