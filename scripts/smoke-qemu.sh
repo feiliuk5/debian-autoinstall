@@ -59,7 +59,8 @@ say "[smoke] 加速方式: $ACCEL；固件: ${CODE:-$BIOS}"
 QARGS=(-name autoinstall-smoke -machine q35 "${ACCEL_OPTS[@]}" -cpu max -smp "$CPUS" -m "$MEM"
   -rtc base=utc
   -drive "file=$WORK/disk.img,if=virtio,format=raw,cache=unsafe"
-  -cdrom "$ISO" -boot order=d,menu=off -net none
+  -cdrom "$ISO" -boot order=d,menu=off \
+  -netdev user,id=smokenet -device virtio-net-pci,netdev=smokenet
   -display none -vga std -no-reboot
   -device virtio-rng-pci
   -monitor "unix:$WORK/monitor.sock,server,nowait"
