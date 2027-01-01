@@ -53,10 +53,10 @@ if [ -z "$CODE" ]; then
 fi
 [ -n "$CODE$BIOS" ] || { echo "找不到 OVMF 固件（apt install ovmf）"; exit 2; }
 
-if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then ACCEL="kvm"; else ACCEL="tcg,thread=multi"; fi
+if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then ACCEL="kvm"; ACCEL_OPTS=(-accel kvm); else ACCEL="tcg"; ACCEL_OPTS=(-accel tcg,thread=multi); fi
 say "[smoke] 加速方式: $ACCEL；固件: ${CODE:-$BIOS}"
 
-QARGS=(-name autoinstall-smoke -machine "q35,accel=$ACCEL" -cpu max -smp "$CPUS" -m "$MEM"
+QARGS=(-name autoinstall-smoke -machine q35 "${ACCEL_OPTS[@]}" -cpu max -smp "$CPUS" -m "$MEM"
   -rtc base=utc
   -drive "file=$WORK/disk.img,if=virtio,format=raw,cache=unsafe"
   -cdrom "$ISO" -boot order=d,menu=off -net none
