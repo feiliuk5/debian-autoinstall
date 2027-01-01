@@ -43,6 +43,27 @@ else
   echo "127.0.1.1 $HOSTNAME" >> /etc/hosts
 fi
 
+# 3.5) 有线网络：无论安装时是否有网线/有 DHCP，都把检测到的有线网卡写成 DHCP 自适应。
+#      allow-hotplug：开机时有线则自动 DHCP，没插线不拖慢启动；插上即可联网。
+NIC="$(cat "$A/nic" 2>/dev/null | head -n1 || true)"
+if [ -z "$NIC" ] && [ -d /sys/class/net ]; then
+  NIC=$(ls /sys/class/net 2>/dev/null | grep -v -E '^(lo$|tailscale|docker|veth|br-|wg|tun|dummy)' | head -n1 || true)
+fi
+if [ -n "$NIC" ]; then
+  cat > /etc/network/interfaces <<EOF
+auto lo
+iface lo inet loopback
+
+# 由 debian-autoinstall 生成：有线网卡 DHCP 自适应
+allow-hotplug $NIC
+iface $NIC inet dhcp
+EOF
+  log "wired NIC '$NIC' -> allow-hotplug + dhcp"
+else
+  log "警告：未检测到有线网卡，/etc/network/interfaces 只保留 loopback"
+  printf 'auto lo\niface lo inet loopback\n' > /etc/network/interfaces
+fi
+
 # 4) 语言环境
 if [ -f /etc/locale.gen ] && command -v locale-gen >/dev/null 2>&1; then
   sed -i "s/^# *${LOCALE}[[:space:]]/${LOCALE} /" /etc/locale.gen

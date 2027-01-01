@@ -179,6 +179,8 @@ chk "root 已锁定（passwd 第二字段为 !/*）" sudo sh -c "awk -F: '\$1==\
 chk "locale 已配置 LANG=${LOCALE:-zh_CN.UTF-8}" sudo grep -q "LANG=${LOCALE:-zh_CN.UTF-8}" "$R/etc/default/locale"
 chk "已生成 locale 归档" test -s "$R/usr/lib/locale/locale-archive"
 
+chk "有线网卡已写成 DHCP 自适应（/etc/network/interfaces）" sudo sh -c "grep -q 'allow-hotplug' '$R/etc/network/interfaces' && grep -q 'inet dhcp' '$R/etc/network/interfaces'"
+chk "loopback 已配置（iface lo inet loopback）" sudo grep -q 'iface lo inet loopback' "$R/etc/network/interfaces"
 chk "网络源已写入 debian.sources（清华）" sudo grep -q "${CN_MIRROR_DEBIAN:-mirrors.tuna.tsinghua.edu.cn}" "$R/etc/apt/sources.list.d/debian.sources"
 chk "离线临时源 offline.list 已清理" test ! -e "$R/etc/apt/sources.list.d/offline.list"
 if [ "${KEEP_POOL:-0}" = "1" ]; then

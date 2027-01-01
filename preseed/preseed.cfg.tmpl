@@ -7,8 +7,12 @@ d-i debian-installer/language string en
 d-i debian-installer/country string US
 d-i keyboard-configuration/xkb-keymap select us
 
-# ---------- 网络：全程离线，不初始化网络 ----------
-d-i netcfg/enable boolean false
+# ---------- 网络：尝试 DHCP 配置有线网卡；没网线/没 DHCP 时不询问、直接跳过继续离线装 ----------
+d-i netcfg/enable boolean true
+d-i netcfg/choose_interface select auto
+d-i netcfg/dhcp_options select Do not configure the network at this time
+d-i netcfg/get_hostname string ${HOSTNAME}
+d-i netcfg/get_domain string unset
 d-i netcfg/wireless_wep string
 
 # ---------- 时钟 ----------
@@ -16,8 +20,9 @@ d-i clock-setup/utc boolean true
 d-i time/zone string ${TIMEZONE}
 d-i clock-setup/ntp boolean false
 
-# ---------- 镜像源：不使用网络镜像，也不把 cdrom 写进目标系统源 ----------
+# ---------- 镜像源：不使用网络镜像，也不把 cdrom 写进目标系统源；安全源也不碰（离线装，不联网升级）----------
 d-i apt-setup/use_mirror boolean false
+d-i apt-setup/services-select select none
 d-i apt-setup/cdrom/set-first boolean false
 d-i apt-setup/disable-cdrom-entries boolean true
 
@@ -66,5 +71,5 @@ d-i debian-installer/exit/poweroff boolean true
 # ---------- 写盘前保险校验（UEFI / 唯一内置盘 / 防重装）----------
 d-i partman/early_command string sh /cdrom/extra/guard.sh
 
-# ---------- 安装后注入：overlay 配置 + 离线池 + post.sh ----------
-d-i preseed/late_command string cp -a /cdrom/extra/overlay/. /target/; cp -a /cdrom/extra /target/opt/autoinstall; in-target sh /opt/autoinstall/post.sh
+# ---------- 安装后注入：overlay 配置 + 离线池 + post.sh（把检测到的有线网卡名一起传进去）----------
+d-i preseed/late_command string cp -a /cdrom/extra/overlay/. /target/; cp -a /cdrom/extra /target/opt/autoinstall; ls /sys/class/net 2>/dev/null | grep -v -E '^(lo$|tailscale|docker|veth|br-|wg|tun|dummy)' | head -n1 > /target/opt/autoinstall/nic; in-target sh /opt/autoinstall/post.sh

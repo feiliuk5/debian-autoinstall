@@ -90,6 +90,7 @@ git add profiles/work-01 && git commit -m "add work-01" && git push
 - 安装卡住或被 guard 拒绝：屏幕有原因；安装器日志可按 `Alt+F4` 查看；guard 日志在安装环境的 `/var/log/autoinstall-guard.log`
 - `late_command` 阶段失败：`Alt+F2` 进 shell，看 `/target/var/log/...`，或检查 `/target/opt/autoinstall` 是否还在
 - 想装完保留离线池（离线补装软件用）：profile 里 `KEEP_POOL=1`，装完在 `/opt/autoinstall/pool`，本地源已写好
+- **网络策略**：安装器会尝试对有线网卡 DHCP；没有网线/没有 DHCP 时自动跳过并继续离线安装（全程零交互）。无论哪种情况，装出来的系统都会把检测到的有线网卡写成 `allow-hotplug + dhcp`（`/etc/network/interfaces`），开机插线即可联网。安装过程本身绝不联网升级（apt 源、安全更新、NTP 均关闭），装完后联网用的清华源已写好
 - 镜像体积：Release 单附件上限 2 GiB；超了会在上传时报错，需精简 `packages.list` 或另行分发
 
 ## 注意
