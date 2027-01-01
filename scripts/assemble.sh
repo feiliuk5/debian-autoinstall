@@ -71,7 +71,6 @@ list_pkgs() { sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$@
 
 # 需要从 Debian 镜像下载进池的包
 {
-  echo task-standard
   echo task-ssh-server
   cat "$BUILD/extra/packages.list"
 } | awk '!seen[$0]++' > "$BUILD/pool-apt-packages"

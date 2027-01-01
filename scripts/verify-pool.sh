@@ -24,7 +24,9 @@ echo "deb [trusted=yes] file:/opt/deb-pool ./" > "$ROOTFS/etc/apt/sources.list.d
 mount -t proc proc "$ROOTFS/proc" 2>/dev/null || true
 
 chroot "$ROOTFS" apt-get update -qq -o APT::Get::List-Cleanup=0
-if ! chroot "$ROOTFS" apt-get install -s -y $PACKAGES >/tmp/sim.log 2>&1; then
+STANDARD=$(chroot "$ROOTFS" apt-cache dumpavail | awk -v RS="" '{p="";a="";pr=""; for(i=1;i<=NF;i++){ if($i=="Package:") p=$(i+1); else if($i=="Architecture:") a=$(i+1); else if($i=="Priority:") pr=$(i+1)} if(pr=="standard" && (a=="amd64"||a=="all")) print p}' | sort -u | tr '\n' ' ')
+echo "[verify] standard=$(echo $STANDARD | wc -w) requested=$(echo $PACKAGES | wc -w)"
+if ! chroot "$ROOTFS" apt-get install -s -y $STANDARD $PACKAGES >/tmp/sim.log 2>&1; then
   echo "[verify] FAILED: 离线池不自洽，apt dry-run 报错："
   tail -n 40 /tmp/sim.log
   exit 1

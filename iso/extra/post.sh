@@ -17,8 +17,10 @@ apt-get update -qq
 
 # 2) 安装：任务包 + 第三方 + 用户清单（全部来自离线池）
 PKGS="$(tr '\n' ' ' < "$A/chroot-packages")"
-log "installing: $PKGS"
-apt-get install -y $PKGS
+# Debian 没有 task-standard 元包：standard 任务 = 池里所有 Priority: standard 的包
+STANDARD="$(apt-cache dumpavail | awk -v RS="" '{p="";a="";pr=""; for(i=1;i<=NF;i++){ if($i=="Package:") p=$(i+1); else if($i=="Architecture:") a=$(i+1); else if($i=="Priority:") pr=$(i+1)} if(pr=="standard" && (a=="amd64"||a=="all")) print p}' | sort -u | tr '\n' ' ')"
+log "installing standard=$(echo $STANDARD | wc -w) + requested=$(echo $PKGS | wc -w)"
+apt-get install -y $STANDARD $PKGS
 
 # 3) 主机名
 echo "$HOSTNAME" > /etc/hostname

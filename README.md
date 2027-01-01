@@ -54,7 +54,7 @@ git add profiles/work-01 && git commit -m "add work-01" && git push
 
 ## 默认 profile（base）装了什么
 
-- **任务包**：`task-standard`、`task-ssh-server`
+- **任务包**：`standard`（池里所有 `Priority: standard` 的包）+ `task-ssh-server`
 - **额外包**：见 `profiles/base/packages.list`（常用工具 + `fail2ban` + iptables/nftables）
 - **第三方**（`profile.env` 开关）：
   - `tailscale`：从官方 Debian 仓库下载当前最新 amd64 deb 进池，附带 keyring 与联网后的 apt 源；
