@@ -42,7 +42,7 @@ jobs:
       EXTRA_PACKAGES: ${{ inputs.extra_packages || '' }}
       PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
       SMOKE: ${{ github.event_name == 'push' || inputs.smoke }}
-      SMOKE_TIMEOUT_MINUTES: '75'
+      SMOKE_TIMEOUT_MINUTES: '30'
       RUN_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
@@ -139,6 +139,7 @@ jobs:
             work-smoke/serial.log
             work-smoke/qemu-debug.log
             work-smoke/screens/*.png
+            work-smoke/screens/*.ppm
           if-no-files-found: ignore
           retention-days: 14
 

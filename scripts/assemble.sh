@@ -32,7 +32,7 @@ rm -rf "$BUILD"
 mkdir -p "$BUILD/extra/pool" "$BUILD/extra/thirdparty" "$BUILD/extra/overlay"
 
 # 1) 渲染 preseed
-envsubst '$TIMEZONE $USER_FULLNAME $USERNAME $USER_PASSWORD_HASH $HOSTNAME' \
+envsubst '$TIMEZONE $USER_FULLNAME $USERNAME $USER_PASSWORD_HASH $HOSTNAME $SUITE' \
   < preseed/preseed.cfg.tmpl > "$BUILD/preseed.cfg"
 if grep -q '\${' "$BUILD/preseed.cfg"; then
   echo "preseed 里仍有未渲染的占位符："

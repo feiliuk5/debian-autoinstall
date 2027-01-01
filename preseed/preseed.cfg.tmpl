@@ -25,6 +25,13 @@ d-i apt-setup/use_mirror boolean false
 d-i apt-setup/services-select select none
 d-i apt-setup/cdrom/set-first boolean false
 d-i apt-setup/disable-cdrom-entries boolean true
+# 安全网：万一联网状态下有组件询问镜像源，也能非交互通过。
+# 实际安装不使用它（base 包全部来自光驱、pkgsel/upgrade=none），仅防交互卡住。
+d-i mirror/country string manual
+d-i mirror/http/hostname string deb.debian.org
+d-i mirror/http/directory string /debian
+d-i mirror/http/proxy string
+d-i mirror/suite string ${SUITE}
 
 # ---------- 账户 ----------
 d-i passwd/root-login boolean false

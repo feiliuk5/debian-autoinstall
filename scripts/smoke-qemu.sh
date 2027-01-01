@@ -82,7 +82,7 @@ shot() { # $1=名字（不带后缀）
 # ---------- 2) 启动并等待安装器自动关机 ----------
 START=$(date +%s)
 DEADLINE=$((START + TIMEOUT_MIN * 60))
-say "[smoke] $(date -u +%T) 启动 QEMU（${CPUS} vCPU / ${MEM} MB / 磁盘 ${DISK_GB}G / 无网络 / 光驱=ISO）"
+say "[smoke] $(date -u +%T) 启动 QEMU（${CPUS} vCPU / ${MEM} MB / 磁盘 ${DISK_GB}G / 无网络 / 光驱=ISO / 虚拟网卡=用户态DHCP）"
 qemu-system-x86_64 "${QARGS[@]}" >"$WORK/qemu.log" 2>&1 &
 QPID=$!
 trap 'kill "$QPID" 2>/dev/null' EXIT
@@ -117,7 +117,7 @@ to_png() {
 
 if [ "$TIMED_OUT" = 1 ]; then
   to_png
-  say "[FAIL] 超时 ${TIMEOUT_MIN} 分钟后安装器仍未关机（卡在某个交互问题或安装失败）。"
+  say "[FAIL] 超时 ${TIMEOUT_MIN} 分钟后安装器仍未关机（卡在某个交互问题或安装失败），最后 10 屏截图已转 PNG。"
   say "---- qemu.log 尾部 ----"; tail -n 15 "$WORK/qemu.log" | tee -a "$SUMMARY"
   exit 1
 fi
