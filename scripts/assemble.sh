@@ -22,6 +22,7 @@ set +a
 : "${USER_FULLNAME:=$USERNAME}"
 EXTRA_PACKAGES="$(echo "$EXTRA_PACKAGES" | tr ',' ' ')"
 export TIMEZONE USER_FULLNAME USERNAME
+export SUITE="$DEBIAN_SUITE"
 
 # 密码哈希（sha512crypt），不把明文写进 preseed
 USER_PASSWORD_HASH="$(openssl passwd -6 "$USER_PASSWORD")"
