@@ -1,0 +1,117 @@
+name: build-iso
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: 'profile 名（profiles/ 下的目录，如 base）'
+        required: false
+        default: 'base'
+        type: string
+      extra_packages:
+        description: '本次临时追加的包（空格或逗号分隔）'
+        required: false
+        default: ''
+        type: string
+      publish:
+        description: '构建完成后发布到 Release'
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-iso-${{ github.ref }}-${{ inputs.profile || 'tag' }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PROFILE: ${{ inputs.profile || 'base' }}
+      EXTRA_PACKAGES: ${{ inputs.extra_packages || '' }}
+      PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+      RUN_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 profile
+        run: |
+          if [ ! -f "profiles/${PROFILE}/profile.env" ]; then
+            echo "::error::profile 不存在: ${PROFILE}"; ls profiles; exit 1
+          fi
+          cat "profiles/${PROFILE}/profile.env"
+
+      - name: 组装构建目录（渲染 preseed / 包清单 / flags）
+        run: bash scripts/assemble.sh
+
+      - name: 构建离线池（Debian 镜像 → pool）
+        run: |
+          docker run --rm \
+            -v "$PWD/build/extra/pool":/pool \
+            -v "$PWD/build/pool-apt-packages":/packages.list:ro \
+            -v "$PWD/scripts":/scripts:ro \
+            debian:trixie bash /scripts/build-pool.sh /pool /packages.list
+
+      - name: 拉取第三方软件（tailscale / headscale / frp）
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-thirdparty.sh
+
+      - name: 生成离线池索引（Packages / Packages.gz）
+        run: |
+          docker run --rm -v "$PWD/build/extra/pool":/pool debian:trixie bash -c '
+            set -euo pipefail
+            apt-get update -qq >/dev/null
+            apt-get install -y -qq --no-install-recommends apt-utils >/dev/null
+            cd /pool && rm -rf partial lock
+            apt-ftparchive packages . > Packages
+            gzip -kf Packages
+            echo "debs: $(ls -1 *.deb | wc -l)"; head -4 Packages'
+
+      - name: 校验离线池自洽（真实 base + 仅本地源 dry-run）
+        run: |
+          PACKAGES=$(tr '\n' ' ' < build/extra/chroot-packages)
+          docker run --privileged --rm -e PACKAGES="$PACKAGES" \
+            -v "$PWD/build/extra/pool":/pool:ro \
+            -v "$PWD/scripts":/scripts:ro \
+            debian:trixie bash /scripts/verify-pool.sh
+
+      - name: 修正构建目录属主
+        run: sudo chown -R "$(id -u):$(id -g)" build
+
+      - name: 解析当前 Debian netinst 版本
+        id: resolve
+        run: bash scripts/resolve-iso.sh
+
+      - name: 缓存 netinst ISO
+        uses: actions/cache@v4
+        with:
+          path: ~/iso-cache
+          key: iso-${{ steps.resolve.outputs.iso-name }}
+
+      - name: 下载并校验 ISO
+        env:
+          ISO_NAME: ${{ steps.resolve.outputs.iso-name }}
+          ISO_SHA256: ${{ steps.resolve.outputs.iso-sha256 }}
+        run: bash scripts/fetch-iso.sh "$ISO_NAME" "$ISO_SHA256"
+
+      - name: 注入并重打包 ISO
+        env:
+          ISO_NAME: ${{ steps.resolve.outputs.iso-name }}
+          ISO_SHA256: ${{ steps.resolve.outputs.iso-sha256 }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xorriso
+          bash scripts/build-iso.sh
+
+      - name: 发布 Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish.sh

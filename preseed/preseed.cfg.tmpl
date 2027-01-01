@@ -1,0 +1,69 @@
+### Debian 无人值守 · 完全离线 · UEFI 单盘 · 装完自动关机
+### 占位符（花括号变量）由 scripts/assemble.sh 用 envsubst 渲染，不要手写死值
+
+# ---------- 本地化 ----------
+d-i debian-installer/locale string en_US.UTF-8
+d-i debian-installer/language string en
+d-i debian-installer/country string US
+d-i keyboard-configuration/xkb-keymap select us
+
+# ---------- 网络：全程离线，不初始化网络 ----------
+d-i netcfg/enable boolean false
+d-i netcfg/wireless_wep string
+
+# ---------- 时钟 ----------
+d-i clock-setup/utc boolean true
+d-i time/zone string ${TIMEZONE}
+d-i clock-setup/ntp boolean false
+
+# ---------- 镜像源：不使用网络镜像，也不把 cdrom 写进目标系统源 ----------
+d-i apt-setup/use_mirror boolean false
+d-i apt-setup/cdrom/set-first boolean false
+d-i apt-setup/disable-cdrom-entries boolean true
+
+# ---------- 账户 ----------
+d-i passwd/root-login boolean false
+d-i passwd/make-user boolean true
+d-i passwd/user-fullname string ${USER_FULLNAME}
+d-i passwd/username string ${USERNAME}
+d-i passwd/user-password-crypted password ${USER_PASSWORD_HASH}
+d-i passwd/user-default-groups string audio cdrom video
+d-i user-setup/allow-password-weak boolean true
+d-i user-setup/encrypt-home boolean false
+
+# ---------- 分区：UEFI + 整盘自动（自动 ESP + ext4 根），目标盘由 guard.sh 动态注入 ----------
+d-i partman-auto/method string regular
+d-i partman-auto/choose_recipe select atomic
+d-i partman-efi/non_efi_system boolean true
+d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-md/device_remove_md boolean true
+d-i partman-lvm/confirm boolean true
+d-i partman-lvm/confirm_nooverwrite boolean true
+d-i partman-partitioning/confirm_write_new_label boolean true
+d-i partman/choose_partition select finish
+d-i partman/confirm boolean true
+d-i partman/confirm_nooverwrite boolean true
+
+# ---------- 基础系统 ----------
+d-i base-installer/install-recommends boolean true
+d-i base-installer/kernel/image string linux-image-amd64
+
+# ---------- 不运行 tasksel、不从网络装包（包由 late_command 从离线池安装）----------
+d-i pkgsel/run_tasksel boolean false
+d-i pkgsel/include string
+d-i pkgsel/upgrade select none
+d-i popularity-contest/participate boolean false
+
+# ---------- 引导 ----------
+d-i grub-installer/only_debian boolean true
+d-i grub-installer/with_other_os boolean true
+
+# ---------- 收尾：装完直接关机 ----------
+d-i finish-install/reboot_in_progress note
+d-i debian-installer/exit/poweroff boolean true
+
+# ---------- 写盘前保险校验（UEFI / 唯一内置盘 / 防重装）----------
+d-i partman/early_command string sh /cdrom/extra/guard.sh
+
+# ---------- 安装后注入：overlay 配置 + 离线池 + post.sh ----------
+d-i preseed/late_command string cp -a /cdrom/extra/overlay/. /target/; cp -a /cdrom/extra /target/opt/autoinstall; in-target sh /opt/autoinstall/post.sh

@@ -1,0 +1,12 @@
+# 复制为 /etc/frp/frpc.toml 后按需修改，再 systemctl enable --now frpc
+serverAddr = "你的服务器公网IP"
+serverPort = 7000
+auth.method = "token"
+auth.token = "改成强密码"
+
+[[proxies]]
+name = "ssh"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 6000

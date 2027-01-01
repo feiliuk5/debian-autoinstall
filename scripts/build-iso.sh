@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# 注入 preseed/extra，修改 GRUB 菜单（自动模式 + 文本安装器 + 默认项），重建 md5sum.txt，重打包 ISO
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+. config/build.env
+. build/extra/flags
+
+ISO_NAME="${ISO_NAME:?缺少 ISO_NAME}"
+ISO_SHA256="${ISO_SHA256:-unknown}"
+ISO_PATH="${ISO_PATH:-${ISO_CACHE_DIR:-$HOME/iso-cache}/$ISO_NAME}"
+[ -f "$ISO_PATH" ] || { echo "ISO 不存在: $ISO_PATH"; exit 1; }
+
+WORK="$ROOT/work"
+DIST="$ROOT/dist"
+rm -rf "$WORK" "$DIST"
+mkdir -p "$WORK/iso-in" "$WORK/iso-mod" "$DIST"
+
+# 1) 解包原盘
+echo "[iso] 解包 $ISO_PATH"
+if ! xorriso -osirrox on -indev "$ISO_PATH" -extract / "$WORK/iso-in" > "$WORK/xorriso-extract.log" 2>&1; then
+  tail -n 20 "$WORK/xorriso-extract.log"; exit 1
+fi
+chmod -R u+rwX "$WORK/iso-in"
+
+# 2) 注入
+cp "$ROOT/build/preseed.cfg" "$WORK/iso-in/preseed.cfg"
+cp -a "$ROOT/build/extra" "$WORK/iso-in/extra"
+
+# 3) 修改 GRUB 配置（UEFI 走 boot/grub；BIOS 的 isolinux 不支持，guard 会拒绝非 UEFI 启动）
+PARAMS="auto=true priority=critical preseed/file=/cdrom/preseed.cfg locale=en_US.UTF-8 keymap=us"
+PATCHED_LIST="$WORK/patched.txt"; : > "$PATCHED_LIST"
+LIST="$( (cd "$WORK/iso-in" && { find boot/grub -type f -name '*.cfg' 2>/dev/null || true; grep -rl 'install.amd/vmlinuz' boot 2>/dev/null || true; } | sort -u) )"
+[ -n "$LIST" ] || { echo "未在 ISO 中找到任何 GRUB 配置，无法打补丁"; exit 1; }
+
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  f="$WORK/iso-in/$rel"
+  # 3.1 图形安装器入口统一换成文本安装器（若文本 initrd 存在）
+  if [ -f "$WORK/iso-in/install.amd/initrd.gz" ]; then
+    sed -i 's#/install.amd/gtk/initrd\.gz#/install.amd/initrd.gz#g' "$f"
+  fi
+  # 3.2 菜单超时与默认项
+  if grep -q '^set timeout=' "$f"; then sed -i 's/^set timeout=.*/set timeout=2/' "$f"; else sed -i '1i set timeout=2' "$f"; fi
+  if grep -q '^set default=' "$f"; then sed -i 's/^set default=.*/set default=0/' "$f"; else sed -i '1i set default=0' "$f"; fi
+  # 3.3 内核命令行加上自动安装参数（放在 --- 之前，避免污染已安装系统的内核参数）
+  awk -v p="$PARAMS" '
+    /^[[:space:]]*linux[[:space:]]/ && index($0, "/install.amd/vmlinuz") > 0 {
+      if (index($0, " ---") > 0) sub(/ ---/, " " p " ---"); else $0 = $0 " " p
+    }
+    { print }' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  echo "$rel" >> "$PATCHED_LIST"
+done <<< "$LIST"
+
+if ! grep -rq 'preseed/file=/cdrom/preseed.cfg' "$WORK/iso-in/boot"; then
+  echo "GRUB 配置补丁未生效（没找到 /install.amd/vmlinuz 的 linux 行），终止"; exit 1
+fi
+echo "[iso] 已打补丁的 GRUB 配置："; cat "$PATCHED_LIST"
+
+# 4) 重建 md5sum.txt（排除它自己）
+echo "[iso] 计算 md5sum.txt"
+( cd "$WORK/iso-in" && find . -type f ! -name md5sum.txt -print0 | xargs -0 md5sum ) > "$WORK/iso-in/md5sum.txt"
+
+# 5) 组装增量树（只放新增/修改过的文件）
+cp "$ROOT/build/preseed.cfg" "$WORK/iso-mod/preseed.cfg"
+cp -a "$ROOT/build/extra" "$WORK/iso-mod/extra"
+cp "$WORK/iso-in/md5sum.txt" "$WORK/iso-mod/md5sum.txt"
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  mkdir -p "$WORK/iso-mod/$(dirname "$rel")"
+  cp "$WORK/iso-in/$rel" "$WORK/iso-mod/$rel"
+done < "$PATCHED_LIST"
+
+# 6) 重打包：以原盘为底座，replay 引导布局，再覆盖上增量树
+OUT="$DIST/$(basename "${ISO_PATH%.iso}")-autoinstall-${PROFILE}-r${RUN_NUMBER:-local}.iso"
+echo "[iso] 重打包 -> $OUT"
+if ! xorriso -indev "$ISO_PATH" -outdev "$OUT" -boot_image any replay -update "$WORK/iso-mod" / > "$WORK/xorriso-repack.log" 2>&1; then
+  tail -n 30 "$WORK/xorriso-repack.log"; exit 1
+fi
+tail -n 5 "$WORK/xorriso-repack.log"
+
+# 7) 校验文件与 BUILDINFO
+( cd "$DIST" && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
+SIZE_MB=$(du -m "$OUT" | cut -f1)
+{
+  echo "profile: ${PROFILE}"
+  echo "profile_desc: ${PROFILE_DESC:-}"
+  echo "built_at: $(date -u +%FT%TZ)"
+  echo "commit: ${GITHUB_SHA:-local}"
+  echo "base_iso: ${ISO_NAME} (sha256: ${ISO_SHA256})"
+  echo "iso: $(basename "$OUT")  (${SIZE_MB} MB)"
+  echo "packages (${PACKAGES_COUNT:-$(wc -l < build/extra/chroot-packages)}):"
+  sed 's/^/  - /' build/extra/chroot-packages
+  echo "thirdparty:"
+  if [ -f build/thirdparty-versions.txt ]; then sed 's/^/  - /' build/thirdparty-versions.txt; fi
+} > "$DIST/BUILDINFO.txt"
+
+echo "[iso] 完成："
+ls -lh "$DIST"
+cat "$DIST/BUILDINFO.txt"

@@ -1,0 +1,5 @@
+Debian GNU/Linux 13 \n \l
+
+[!] 首次登录后请立即执行: passwd 修改默认密码
+[!] frp 示例配置: /etc/frp/frpc.toml.example —— 复制为 frpc.toml 后 systemctl enable --now frpc
+[!] tailscale 已安装，可执行 tailscale up 登录

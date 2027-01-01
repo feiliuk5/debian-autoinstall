@@ -1,0 +1,94 @@
+#!/bin/sh
+# 运行时机：d-i late_command，在已安装系统的 chroot 内执行（in-target sh /opt/autoinstall/post.sh）。
+# 目标：用 ISO 内自带的离线 deb 池安装全部软件、写入习惯配置、写好未来联网用的国内源。
+set -eu
+
+A=/opt/autoinstall
+log() { echo "[post] $*"; }
+
+. "$A/flags"
+
+# 1) 只挂本地离线源
+rm -f /etc/apt/sources.list
+rm -f /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/offline.list
+mkdir -p /etc/apt/sources.list.d
+echo "deb [trusted=yes] file:$A/pool ./" > /etc/apt/sources.list.d/offline.list
+apt-get update -qq
+
+# 2) 安装：任务包 + 第三方 + 用户清单（全部来自离线池）
+PKGS="$(tr '\n' ' ' < "$A/chroot-packages")"
+log "installing: $PKGS"
+apt-get install -y $PKGS
+
+# 3) 主机名
+echo "$HOSTNAME" > /etc/hostname
+if grep -q '^127\.0\.1\.1' /etc/hosts; then
+  sed -i "s/^127\.0\.1\.1.*/127.0.1.1 $HOSTNAME/" /etc/hosts
+else
+  echo "127.0.1.1 $HOSTNAME" >> /etc/hosts
+fi
+
+# 4) 语言环境
+sed -i "s/^# *${LOCALE} /${LOCALE} /" /etc/locale.gen
+locale-gen
+update-locale LANG="$LOCALE"
+
+# 5) 用户加入 sudo 组（安装器阶段 sudo 还没装，补上）
+if getent group sudo >/dev/null 2>&1; then
+  usermod -aG sudo "$USERNAME" || true
+fi
+usermod -aG adm "$USERNAME" || true
+
+# 6) frp 二进制（上游只提供 tar.gz，不进 deb 池）
+if [ "${FRP:-0}" = "1" ] && [ -f "$A/thirdparty/frp/frpc" ]; then
+  install -m 0755 "$A/thirdparty/frp/frpc" /usr/local/bin/frpc
+  install -m 0755 "$A/thirdparty/frp/frps" /usr/local/bin/frps
+  log "frp installed: /usr/local/bin/frpc /usr/local/bin/frps"
+fi
+
+# 7) tailscale：补上官方仓库 keyring 与联网后用的 apt 源
+if [ "${TAILSCALE:-0}" = "1" ] && [ -f "$A/thirdparty/tailscale/tailscale-archive-keyring.gpg" ]; then
+  install -D -m 0644 "$A/thirdparty/tailscale/tailscale-archive-keyring.gpg" /usr/share/keyrings/tailscale-archive-keyring.gpg
+  cat > /etc/apt/sources.list.d/tailscale.sources <<EOF
+Types: deb
+URIs: https://pkgs.tailscale.com/stable/debian
+Suites: ${SUITE}
+Components: main
+Signed-By: /usr/share/keyrings/tailscale-archive-keyring.gpg
+EOF
+fi
+
+# 8) 之后系统联网用的 Debian 国内源（离线安装阶段不访问）
+cat > /etc/apt/sources.list.d/debian.sources <<EOF
+Types: deb
+URIs: ${CN_MIRROR_DEBIAN}
+Suites: ${SUITE} ${SUITE}-updates
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: ${CN_MIRROR_SECURITY}
+Suites: ${SUITE}-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+
+# 9) 启用服务（chroot 内只 enable，首次开机才真正运行）
+systemctl enable ssh >/dev/null 2>&1 || true
+systemctl enable fail2ban >/dev/null 2>&1 || true
+if [ -f /etc/frp/frpc.toml ]; then
+  systemctl enable frpc >/dev/null 2>&1 || true
+fi
+if [ -f /etc/frp/frps.toml ]; then
+  systemctl enable frps >/dev/null 2>&1 || true
+fi
+
+# 10) 收尾：移除离线源；按 KEEP_POOL 决定保留或删除离线池
+rm -f /etc/apt/sources.list.d/offline.list
+if [ "${KEEP_POOL:-0}" = "1" ]; then
+  echo "deb [trusted=yes] file:$A/pool ./" > /etc/apt/sources.list.d/offline.list
+  log "离线池已保留：$A/pool"
+else
+  rm -rf "$A"
+fi
+log "done"

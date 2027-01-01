@@ -1,0 +1,31 @@
+# 本 profile 额外安装的包（每行一个，支持 # 注释）
+# task-standard / task-ssh-server 由脚本固定加入，不用写在这里
+# 构建时也可以通过 workflow 的 extra_packages 临时追加
+
+# ---- 基础工具 ----
+ca-certificates
+curl
+wget
+git
+vim
+nano
+htop
+tmux
+rsync
+unzip
+zip
+jq
+tree
+lsof
+strace
+bash-completion
+dnsutils
+net-tools
+python3
+sudo
+
+# ---- 安全 / 网络 ----
+fail2ban
+iptables
+nftables
+iproute2

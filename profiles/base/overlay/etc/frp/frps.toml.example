@@ -1,0 +1,4 @@
+# 复制为 /etc/frp/frps.toml 后按需修改，再 systemctl enable --now frps
+bindPort = 7000
+auth.method = "token"
+auth.token = "改成强密码"

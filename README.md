@@ -1,0 +1,85 @@
+# debian-autoinstall
+
+在 GitHub Actions 里把 Debian 13 官方 netinst ISO 改造成**离线无人值守安装盘**：
+插 U 盘 → UEFI 启动 → 全自动分区装系统 + 装软件 + 写配置 → **自动关机** → 拔 U 盘 → 开机直接进新系统。
+
+## 前提与保证（不符合就会中止，不会乱写盘）
+
+- 目标机必须 **UEFI 启动**（非 UEFI 直接拒绝）；
+- 目标机**只有一块内置磁盘**（不含安装 U 盘；数量 ≠ 1 直接拒绝）；
+- 目标盘上**没有 vfat 分区**（通常是旧系统的 EFI 分区；有则拒绝，防止忘拔 U 盘或误清旧系统）。确需清空重装，把 profile 的 `ALLOW_REINSTALL=1` 后重新构建；
+- 校验放在 `partman/early_command`（分区器启动前、任何写盘之前），不通过就屏幕报错 + 30 秒后关机。
+
+## 目录结构
+
+```
+config/build.env                 全局配置：Debian suite、国内镜像站
+profiles/<name>/profile.env      机器参数：主机名/用户/开关/第三方软件开关
+profiles/<name>/packages.list    额外包清单（每行一个包）
+profiles/<name>/overlay/         直接覆盖到目标系统 / 的配置树（dotfiles、systemd unit、配置）
+preseed/preseed.cfg.tmpl         preseed 模板（占位符由脚本渲染）
+iso/extra/guard.sh               写盘前保险校验
+iso/extra/post.sh                安装后 chroot 里执行：装包、写配置、清场
+scripts/*.sh                     构建脚本（组装 / 建池 / 拉第三方 / 校验池 / 打包 / 发布）
+.github/workflows/build.yml      构建流水线
+```
+
+## 构建
+
+GitHub → Actions → `build-iso` → Run workflow：
+
+| 输入 | 说明 |
+|---|---|
+| `profile` | `profiles/` 下的目录名，默认 `base` |
+| `extra_packages` | 本次构建临时追加的包（空格或逗号分隔） |
+| `publish` | 是否发布到 Release |
+
+推送 `v*` 标签也会触发构建（用 `base` profile）。
+产物在 Release：`*.iso`、`*.iso.sha256`、`BUILDINFO.txt`（含基础 ISO 版本、包清单、第三方版本、大小）。
+
+流水线里的强校验：用 `debian:trixie` 容器里 `debootstrap` 造出与安装器一致的 base，**只挂离线池**做 `apt-get install -s`，
+依赖缺失/包名不对会直接让构建失败，避免带着坏镜像出厂。
+
+## 新增一台机器 / 新增一个 profile
+
+```bash
+cp -r profiles/base profiles/work-01
+# 改 profiles/work-01/profile.env 的 HOSTNAME / USERNAME / 开关
+# 按需改 packages.list、overlay/ 里的配置
+git add profiles/work-01 && git commit -m "add work-01" && git push
+# Actions → build-iso → profile 填 work-01
+```
+
+只想临时多装几个包：不用建 profile，`extra_packages` 填上即可。
+
+## 默认 profile（base）装了什么
+
+- **任务包**：`task-standard`、`task-ssh-server`
+- **额外包**：见 `profiles/base/packages.list`（常用工具 + `fail2ban` + iptables/nftables）
+- **第三方**（`profile.env` 开关）：
+  - `tailscale`：从官方 Debian 仓库下载当前最新 amd64 deb 进池，附带 keyring 与联网后的 apt 源；
+  - `headscale`：GitHub 最新 release 的 `linux_amd64.deb` 进池；
+  - `frp`：GitHub 最新 release 的 `linux_amd64.tar.gz` 解出 `frpc/frps` 装到 `/usr/local/bin`，systemd unit 在 `/etc/systemd/system/frpc|frps.service`（**默认不启动**，配好 `/etc/frp/frpc.toml` 后 `systemctl enable --now frpc`）。
+- 完成后系统里的 APT 源写成清华镜像（`/etc/apt/sources.list.d/debian.sources`），接网即可 `apt update`。
+
+## 现场使用
+
+1. Release 下载 `.iso`，校验：`sha256sum -c xxx.iso.sha256`
+2. 用 **dd 模式** 写 U 盘（Rufus 选 DD / `dd if=xxx.iso of=/dev/sdX bs=4M status=progress` / balenaEtcher）；**不要**用 UltraISO 之类重新封装
+3. 目标机插 U 盘 → 开机 → 固件启动菜单选 **UEFI: U盘**
+4. 无需操作；装完自动关机
+5. **拔掉 U 盘**再开机 → 从硬盘进入新系统
+6. 控制台登录（默认用户/口令见 `profile.env`），第一时间 `passwd` 改密码；`tailscale up` 登录
+
+## 排障
+
+- 安装卡住或被 guard 拒绝：屏幕有原因；安装器日志可按 `Alt+F4` 查看；guard 日志在安装环境的 `/var/log/autoinstall-guard.log`
+- `late_command` 阶段失败：`Alt+F2` 进 shell，看 `/target/var/log/...`，或检查 `/target/opt/autoinstall` 是否还在
+- 想装完保留离线池（离线补装软件用）：profile 里 `KEEP_POOL=1`，装完在 `/opt/autoinstall/pool`，本地源已写好
+- 镜像体积：Release 单附件上限 2 GiB；超了会在上传时报错，需精简 `packages.list` 或另行分发
+
+## 注意
+
+- 仓库公开，`profile.env` 里的默认口令是明文（构建时转成 `/etc/shadow` 用的 hash），**装完必须改密码**
+- 仅支持 amd64、UEFI、单盘；BIOS/Legacy 启动会被 guard 拒绝
+- 没有桌面环境，登录后是 tty；远程用 SSH
