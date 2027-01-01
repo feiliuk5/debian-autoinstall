@@ -20,8 +20,10 @@ profiles/<name>/overlay/         直接覆盖到目标系统 / 的配置树（do
 preseed/preseed.cfg.tmpl         preseed 模板（占位符由脚本渲染）
 iso/extra/guard.sh               写盘前保险校验
 iso/extra/post.sh                安装后 chroot 里执行：装包、写配置、清场
-scripts/*.sh                     构建脚本（组装 / 建池 / 拉第三方 / 校验池 / 打包 / 发布）
-.github/workflows/build.yml      构建流水线
+scripts/*.sh                     构建脚本（组装 / 建池 / 拉第三方 / 校验池 / 打包 / 发布 / 冒烟测试）
+.github/workflows/build.yml      构建流水线（构建 → QEMU 冒烟测试 → 发布）
+.github/workflows/smoke-qemu.yml 手动对任意 Release tag 跑 QEMU 冒烟测试
+docs/VMWARE-TEST.md              VMware Workstation 实测步骤与常见问题
 ```
 
 ## 构建
@@ -33,12 +35,18 @@ GitHub → Actions → `build-iso` → Run workflow：
 | `profile` | `profiles/` 下的目录名，默认 `base` |
 | `extra_packages` | 本次构建临时追加的包（空格或逗号分隔） |
 | `publish` | 是否发布到 Release |
+| `smoke` | 发布前先用 QEMU 做一遍无人值守安装测试（无网络/空盘/装完自动关机 + 磁盘内容校验），默认开；通过才会发布 |
 
 推送 `v*` 标签也会触发构建（用 `base` profile）。
 产物在 Release：`*.iso`、`*.iso.sha256`、`BUILDINFO.txt`（含基础 ISO 版本、包清单、第三方版本、大小）。
 
-流水线里的强校验：用 `debian:trixie` 容器里 `debootstrap` 造出与安装器一致的 base，**只挂离线池**做 `apt-get install -s`，
-依赖缺失/包名不对会直接让构建失败，避免带着坏镜像出厂。
+流水线里的强校验：
+
+1. **离线池自洽**：在 `debian:trixie` 容器里用 `debootstrap` 造出与安装器一致的 base，**只挂离线池**做 `apt-get install -s`，依赖缺失/包名不对直接失败；
+2. **QEMU 冒烟安装**（`scripts/smoke-qemu.sh`）：OVMF（UEFI）+ 一块 20G 空盘 + ISO 当光驱 + `-net none`，全程不按键，等安装器自己关机；然后挂载虚拟盘逐项断言（ESP 里的 shim/grub、主机名/用户/密码、包清单逐个在 dpkg status、服务 enable、源文件、overlay、`/opt/autoinstall` 已清理等）。失败会保留最后几屏截图并上传 artifact。
+3. **产物自检**：从重打包后的 ISO 提取 preseed/GRUB 配置/离线池并核对数量与参数。
+
+对已有 Release 重跑冒烟：Actions → `smoke-qemu` → 填 Release tag。
 
 ## 新增一台机器 / 新增一个 profile
 
@@ -70,6 +78,12 @@ git add profiles/work-01 && git commit -m "add work-01" && git push
 4. 无需操作；装完自动关机
 5. **拔掉 U 盘**再开机 → 从硬盘进入新系统
 6. 控制台登录（默认用户/口令见 `profile.env`），第一时间 `passwd` 改密码；`tailscale up` 登录
+
+## 测试
+
+- 本地/真机 VMware：见 [docs/VMWARE-TEST.md](docs/VMWARE-TEST.md)
+- CI 冒烟：`build-iso` 默认开启 `smoke`；或手动跑 `smoke-qemu` workflow 指定 tag
+- 预期第一次完整测试：GRUB 2 秒自动进安装器 → 零交互 → 自动关机 → 拔 ISO 开机出现 `debian login:`
 
 ## 排障
 
