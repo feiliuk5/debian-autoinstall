@@ -63,24 +63,23 @@ echo "[iso] 已打补丁的 GRUB 配置："; cat "$PATCHED_LIST"
 echo "[iso] 计算 md5sum.txt"
 ( cd "$WORK/iso-in" && find . -type f ! -name md5sum.txt -print0 | xargs -0 md5sum ) > "$WORK/iso-in/md5sum.txt"
 
-# 5) 组装增量树（只放新增/修改过的文件）
-cp "$ROOT/build/preseed.cfg" "$WORK/iso-mod/preseed.cfg"
-cp -a "$ROOT/build/extra" "$WORK/iso-mod/extra"
-cp "$WORK/iso-in/md5sum.txt" "$WORK/iso-mod/md5sum.txt"
-while IFS= read -r rel; do
-  [ -n "$rel" ] || continue
-  mkdir -p "$WORK/iso-mod/$(dirname "$rel")"
-  cp "$WORK/iso-in/$rel" "$WORK/iso-mod/$rel"
-done < "$PATCHED_LIST"
-
-# 6) 重打包：以原盘为底座，replay 引导布局，再用 -update_r 递归覆盖增量树
+# 5) 重打包：以原盘为底座 replay 引导布局，再用 -map 覆盖/追加修改过的文件
+#    注意不能用 xorriso -update_r 同步目录树：它会把原盘里源树没有的文件全部删掉（含 efi.img/install.amd）
 OUT="$DIST/$(basename "${ISO_PATH%.iso}")-autoinstall-${PROFILE}-r${RUN_NUMBER:-local}.iso"
 echo "[iso] 重打包 -> $OUT"
-if ! xorriso -indev "$ISO_PATH" -outdev "$OUT" -boot_image any replay -update_r "$WORK/iso-mod" / > "$WORK/xorriso-repack.log" 2>&1; then
+MAP_ARGS=(-indev "$ISO_PATH" -outdev "$OUT" -boot_image any replay -overwrite on
+  -map "$ROOT/build/preseed.cfg" /preseed.cfg
+  -map "$ROOT/build/extra" /extra
+  -map "$WORK/iso-in/md5sum.txt" /md5sum.txt)
+while IFS= read -r rel; do
+  [ -n "$rel" ] || continue
+  MAP_ARGS+=(-map "$WORK/iso-in/$rel" "/$rel")
+done < "$PATCHED_LIST"
+if ! xorriso "${MAP_ARGS[@]}" > "$WORK/xorriso-repack.log" 2>&1; then
   tail -n 30 "$WORK/xorriso-repack.log"; exit 1
 fi
-echo "[iso] xorriso 更新条目数: $(grep -c 'Updating' "$WORK/xorriso-repack.log" || true)"
-tail -n 3 "$WORK/xorriso-repack.log"
+echo "[iso] xorriso 新增/覆盖条目数: $(grep -c 'Added/overwrote' "$WORK/xorriso-repack.log" || true)"
+tail -n 4 "$WORK/xorriso-repack.log"
 
 # 6.1) 校验产物里真的带上了注入内容与 UEFI 引导
 POOL_DEBS=$(ls "$ROOT/build/extra/pool"/*.deb | wc -l)
