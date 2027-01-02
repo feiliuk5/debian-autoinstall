@@ -38,7 +38,7 @@ GitHub → Actions → `build-iso` → Run workflow：
 | `smoke` | 发布前先用 QEMU 做一遍无人值守安装测试（无网络/空盘/装完自动关机 + 磁盘内容校验），默认开；通过才会发布 |
 
 推送 `v*` 标签也会触发构建（用 `base` profile）。
-产物在 Release：`*.iso`、`*.iso.sha256`、`BUILDINFO.txt`（含基础 ISO 版本、包清单、第三方版本、大小）。
+产物在 Release：`*.iso`、`*.iso.sha256`、`BUILDINFO.txt`（含基础 ISO 版本、包清单、第三方版本、大小，以及 `config:` 段的本次定制配置：主机名/用户/语言/时区、frp/tailscale/headscale 开关、保留离线池、允许重装、sudo 免密、追加安装包）。
 
 流水线里的强校验：
 

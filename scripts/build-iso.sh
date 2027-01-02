@@ -115,6 +115,18 @@ SIZE_MB=$(du -m "$OUT" | cut -f1)
   sed 's/^/  - /' build/extra/chroot-packages
   echo "thirdparty:"
   if [ -f build/thirdparty-versions.txt ]; then sed 's/^/  - /' build/thirdparty-versions.txt; fi
+  echo "config:"
+  echo "  hostname: ${HOSTNAME:-}"
+  echo "  username: ${USERNAME:-}"
+  echo "  locale: ${LOCALE:-}"
+  echo "  timezone: ${TIMEZONE:-}"
+  echo "  frp: ${FRP:-0}"
+  echo "  tailscale: ${TAILSCALE:-0}"
+  echo "  headscale: ${HEADSCALE:-0}"
+  echo "  keep_pool: ${KEEP_POOL:-0}"
+  echo "  allow_reinstall: ${ALLOW_REINSTALL:-0}"
+  echo "  sudo_nopasswd: ${SUDO_NOPASSWD:-0}"
+  echo "  extra_packages: ${EXTRA_PACKAGES:-}"
 } > "$DIST/BUILDINFO.txt"
 
 echo "[iso] 完成："
