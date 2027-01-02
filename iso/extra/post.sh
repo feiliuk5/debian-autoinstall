@@ -79,6 +79,26 @@ if getent group sudo >/dev/null 2>&1; then
 fi
 usermod -aG adm "$USERNAME" || true
 
+# 5.5) 可选：root SSH 公钥免密登录（profile.env 的 ROOT_SSH_PUBKEY 非空时由 assemble 写入）
+if [ "${ROOT_SSH_KEYLOGIN:-0}" = "1" ] && [ -s "$A/root_authorized_keys" ]; then
+  install -d -m 0700 /root/.ssh
+  install -m 0600 "$A/root_authorized_keys" /root/.ssh/authorized_keys
+  chown -R root:root /root/.ssh
+  # root 的密码字段设为 '*'：不能用密码登录，但不会被 sshd 当成锁定账户而拒绝公钥
+  usermod -p '*' root 2>/dev/null || true
+  install -d -m 0755 /etc/ssh/sshd_config.d
+  cat > /etc/ssh/sshd_config.d/10-root-key-login.conf <<'SSHEOF'
+# 由 debian-autoinstall 生成：root 仅允许 SSH 密钥免密登录，禁止密码登录
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+SSHEOF
+  # 老式 sshd_config 若没有 Include 指令，补在文件最前面（drop-in 才生效）
+  if [ -f /etc/ssh/sshd_config ] && ! grep -q '^[[:space:]]*Include[[:space:]]\+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
+    sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
+  fi
+  log "root SSH 公钥免密已启用：/root/.ssh/authorized_keys ($(wc -l < /root/.ssh/authorized_keys) 个公钥)"
+fi
+
 # 6) frp 二进制（上游只提供 tar.gz，不进 deb 池）
 if [ "${FRP:-0}" = "1" ] && [ -f "$A/thirdparty/frp/frpc" ]; then
   install -m 0755 "$A/thirdparty/frp/frpc" /usr/local/bin/frpc

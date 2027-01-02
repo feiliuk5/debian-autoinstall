@@ -19,6 +19,7 @@ set +a
 : "${FRP:=0}"
 : "${KEEP_POOL:=0}"
 : "${ALLOW_REINSTALL:=0}"
+: "${ROOT_SSH_PUBKEY:=}"
 : "${USER_FULLNAME:=$USERNAME}"
 EXTRA_PACKAGES="$(echo "$EXTRA_PACKAGES" | tr ',' ' ')"
 export TIMEZONE USER_FULLNAME USERNAME
@@ -45,6 +46,24 @@ fi
 cp iso/extra/guard.sh iso/extra/post.sh "$BUILD/extra/"
 cp -a "profiles/$PROFILE/overlay/." "$BUILD/extra/overlay/"
 
+# 2.5) 可选：root SSH 公钥免密。公钥写到单独文件（避免 flags 里转义问题），flags 只记开关
+ROOT_SSH_KEYLOGIN=0
+ROOT_SSH_PUBKEY_TRIM="$(printf '%s' "$ROOT_SSH_PUBKEY" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+if [ -n "$ROOT_SSH_PUBKEY_TRIM" ]; then
+  case "$ROOT_SSH_PUBKEY_TRIM" in
+    ssh-ed25519\ *|ssh-rsa\ *|ecdsa-sha2-nistp256\ *|ecdsa-sha2-nistp384\ *|ecdsa-sha2-nistp521\ *|sk-ssh-ed25519@openssh.com\ *|sk-ecdsa-sha2-nistp256@openssh.com\ *)
+      ;;
+    *)
+      echo "ROOT_SSH_PUBKEY 格式不对：应以 ssh-ed25519 / ssh-rsa / ecdsa-sha2-... 开头" >&2
+      exit 1
+      ;;
+  esac
+  printf '%s\n' "$ROOT_SSH_PUBKEY_TRIM" > "$BUILD/extra/root_authorized_keys"
+  chmod 0644 "$BUILD/extra/root_authorized_keys"
+  ROOT_SSH_KEYLOGIN=1
+  echo "assemble: root SSH 公钥免密已启用（1 个公钥）"
+fi
+
 # 3) 运行时 flags（guard.sh / post.sh 会 source）
 {
   echo "PROFILE=$PROFILE"
@@ -59,6 +78,7 @@ cp -a "profiles/$PROFILE/overlay/." "$BUILD/extra/overlay/"
   echo "TAILSCALE=$TAILSCALE"
   echo "HEADSCALE=$HEADSCALE"
   echo "FRP=$FRP"
+  echo "ROOT_SSH_KEYLOGIN=$ROOT_SSH_KEYLOGIN"
   echo "CN_MIRROR_DEBIAN=$CN_MIRROR_DEBIAN"
   echo "CN_MIRROR_SECURITY=$CN_MIRROR_SECURITY"
 } > "$BUILD/extra/flags"

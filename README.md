@@ -70,6 +70,16 @@ git add profiles/work-01 && git commit -m "add work-01" && git push
   - `frp`：GitHub 最新 release 的 `linux_amd64.tar.gz` 解出 `frpc/frps` 装到 `/usr/local/bin`，systemd unit 在 `/etc/systemd/system/frpc|frps.service`（**默认不启动**，配好 `/etc/frp/frpc.toml` 后 `systemctl enable --now frpc`）。
 - 完成后系统里的 APT 源写成清华镜像（`/etc/apt/sources.list.d/debian.sources`），接网即可 `apt update`。
 
+## root 免密登录（可选，SSH 公钥）
+
+`profiles/base/profile.env` 里的 `ROOT_SSH_PUBKEY=""`，留空 = 不开启。填入一行 root 的 SSH 公钥（如 `ssh-ed25519 AAAA... user@host`，一般取自 `~/.ssh/id_ed25519.pub`）后重新构建，装机会：
+
+- 把公钥写入 `/root/.ssh/authorized_keys`（目录 700 / 文件 600）
+- 写入 `/etc/ssh/sshd_config.d/10-root-key-login.conf`：`PermitRootLogin prohibit-password` + `PubkeyAuthentication yes`（root 只允许密钥登录，禁止密码；普通用户与 sudo 不受影响）
+- 把 root 的密码字段设为 `*`（不可用密码登录，也不会被 sshd 当成锁定账户拒绝公钥）
+
+装好开机后即可直接 `ssh root@<IP>` 免密登录。公钥格式不合法时 `assemble.sh` 会直接报错中止构建。
+
 ## 现场使用
 
 1. Release 下载 `.iso`，校验：`sha256sum -c xxx.iso.sha256`
