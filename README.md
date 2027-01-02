@@ -9,7 +9,9 @@
 - **自动排除启动介质**：正在运行安装器的那个 U 盘/光驱所在的整块盘会被自动排除，绝不当成安装目标；
 - 排除启动盘后，**候选硬盘必须恰好 1 块**（主板硬盘、USB 硬盘都算候选；0 块或多于 1 块都直接拒绝并列出清单）；
 - 目标盘上**没有已有分区/文件系统**（旧系统、旧数据盘等，有则拒绝，防止误清）。确需清空重装，把 profile 的 `ALLOW_REINSTALL=1` 后重新构建；
-- 校验放在 `partman/early_command`（分区器启动前、任何写盘之前），不通过就屏幕报错 + 30 秒后关机。
+- 校验放在 `partman/early_command`（分区器启动前、任何写盘之前），不通过就**不写盘、不自动关机**：用安装器对话框把原因显示在屏幕上并一直停住（按回车只会重新显示），由用户看完后自己关闭电源；
+- 安装后配置（`post.sh`）失败同样会停住并显示原因和日志最后几行，不再继续走「装完自动关机」；
+- 屏幕提示统一用英文：文本安装器（newt）的控制台字体没有中文字形，中文会变成乱码方块；中文详情写在安装环境的 `/var/log/autoinstall-*.log`。
 
 ## 目录结构
 
@@ -19,7 +21,9 @@ profiles/<name>/profile.env      机器参数：DEBIAN_RELEASE(12/13)、主机�
 profiles/<name>/packages.list    额外包清单（每行一个包）
 profiles/<name>/overlay/         直接覆盖到目标系统 / 的配置树（dotfiles、systemd unit、配置）
 preseed/preseed.cfg.tmpl         preseed 模板（占位符由脚本渲染）
-iso/extra/guard.sh               写盘前保险校验
+iso/extra/guard.sh               写盘前保险校验（不通过则调用 stop-screen.sh 显示原因并停住，不自动关机）
+iso/extra/late.sh                late_command 入口：复制 overlay/离线池、chroot 里跑 post.sh，失败则显示原因并停住
+iso/extra/stop-screen.sh         用安装器对话框常驻显示停止原因（英文），按回车重显，永不自动关机
 iso/extra/post.sh                安装后 chroot 里执行：装包、写配置、清场
 scripts/*.sh                     构建脚本（组装 / 建池 / 拉第三方 / 校验池 / 打包 / 发布 / 冒烟测试）
 .github/workflows/build.yml      构建流水线（构建 → QEMU 冒烟测试 → 发布）
@@ -115,8 +119,8 @@ git add profiles/work-01 && git commit -m "add work-01" && git push
 
 ## 排障
 
-- 安装卡住或被 guard 拒绝：屏幕有原因；安装器日志可按 `Alt+F4` 查看；guard 日志在安装环境的 `/var/log/autoinstall-guard.log`
-- `late_command` 阶段失败：`Alt+F2` 进 shell，看 `/target/var/log/...`，或检查 `/target/opt/autoinstall` 是否还在
+- 被 guard 拒绝（盘上有旧系统 / 候选盘不是恰好 1 块）：屏幕弹出英文原因对话框并停住，**不会自动关机**；看完原因直接手动关闭电源（真机按电源键，虚拟机选「关闭电源」）即可，按回车只是再看一遍。安装器日志 `Alt+F4`，guard 日志 `/var/log/autoinstall-guard.log`，停止原因副本 `/var/log/autoinstall-stop.log`
+- `late_command` / `post.sh` 失败：屏幕弹出英文对话框，列出失败原因和 `post.sh` 日志最后几行，停住不关机；详细日志在目标盘 `/tmp/autoinstall-post.log`；`Alt+F2` 可进 shell 查看 `/target/var/log/...` 或 `/target/opt/autoinstall`
 - 想装完保留离线池（离线补装软件用）：profile 里 `KEEP_POOL=1`，装完在 `/opt/autoinstall/pool`，本地源已写好
 - **网络策略**：安装器会尝试对有线网卡 DHCP；没有网线/没有 DHCP 时自动跳过并继续离线安装（全程零交互）。无论哪种情况，装出来的系统都会把检测到的有线网卡写成 `allow-hotplug + dhcp`（`/etc/network/interfaces`），开机插线即可联网。安装过程本身绝不联网升级（apt 源、安全更新、NTP 均关闭），装完后联网用的清华源已写好
 - 镜像体积：Release 单附件上限 2 GiB；超了会在上传时报错，需精简 `packages.list` 或另行分发

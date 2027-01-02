@@ -75,7 +75,7 @@ if grep -q '\${' "$BUILD/preseed.cfg"; then
 fi
 
 # 2) 基础 extra 文件
-cp iso/extra/guard.sh iso/extra/post.sh "$BUILD/extra/"
+cp iso/extra/guard.sh iso/extra/post.sh iso/extra/late.sh iso/extra/stop-screen.sh "$BUILD/extra/"
 cp -a "profiles/$PROFILE/overlay/." "$BUILD/extra/overlay/"
 
 # 2.5) 可选：sudo 免密（flags 传开关，post.sh 装机时写 sudoers.d）

@@ -4,10 +4,12 @@
 #   1) 启动方式自动跟随：UEFI 启动就装 UEFI，BIOS(传统) 启动就装 BIOS，不需要配置；
 #   2) 自动排除「正在运行安装器的启动介质」所在的整块盘（U 盘刻录的安装盘 / 光驱都不算目标盘）；
 #   3) 排除启动盘后，剩下的硬盘必须恰好 1 块才继续（主板硬盘、USB 硬盘都算候选）。
-#   任一条件不满足：打印原因与候选清单、等 30 秒、强制关机，绝不碰磁盘。
+# 任一条件不满足：不写盘、不自动关机；用安装器的对话框把原因显示在屏幕上并一直停住，由用户自己关机。
 # 校验通过后才设置 partman-auto/disk 与 grub-installer/bootdev。
 
 GUARD_LOG=/var/log/autoinstall-guard.log
+STOP_FILE=/tmp/autoinstall-stop.txt
+HERE=$(dirname "$0")
 
 msg() {
   echo "$*" >>"$GUARD_LOG" 2>/dev/null || true
@@ -15,14 +17,17 @@ msg() {
   echo "$*" >/dev/console 2>/dev/null || true
 }
 
+# $1 = 英文原因。屏幕提示一律英文：文本安装器（newt）的控制台字体没有中文字形，中文会变成乱码。
 fail() {
-  msg "================================================================"
-  msg "[guard] 已中止安装：$*"
-  msg "[guard] 未对任何磁盘做写入。30 秒后自动关机。"
-  msg "================================================================"
-  sleep 30
-  poweroff -f
-  exit 1
+  echo "[guard] 已中止安装：$1" >>"$GUARD_LOG" 2>/dev/null || true
+  {
+    echo "Installation stopped before writing to any disk."
+    echo
+    printf '%s\n' "$1"
+  } > "$STOP_FILE"
+  # 弹出原因对话框并停住；正常不返回，万一返回也绝不继续往下写盘
+  sh "$HERE/stop-screen.sh" "$STOP_FILE" "Installation stopped"
+  while :; do sleep 3600; done
 }
 
 size_mb() { # $1=/dev/sdX → 约多少 MB
@@ -48,7 +53,7 @@ for mp in /cdrom /media/cdrom /media/cdrom0 /run/live/medium; do
   done < /proc/mounts
   if [ -n "$BOOT_SRC" ]; then break; fi
 done
-[ -n "$BOOT_SRC" ] || fail "无法判断启动介质挂载在哪个块设备（/proc/mounts 里找不到 /cdrom），为避免误写磁盘已中止安装。"
+[ -n "$BOOT_SRC" ] || fail "Cannot determine which block device holds the installation medium (no /cdrom mount found in /proc/mounts). To avoid writing to the wrong disk, installation stopped."
 
 BOOT_DISK=""
 SRC_BASE=$(basename "$BOOT_SRC")
@@ -59,7 +64,7 @@ else
   # 整盘设备（如 /dev/sr0、/dev/sdb）本身就是启动介质
   BOOT_DISK="$SRC_BASE"
 fi
-[ -n "$BOOT_DISK" ] || fail "无法判断启动介质所在的磁盘（源设备 $BOOT_SRC），为避免误写磁盘已中止安装。"
+[ -n "$BOOT_DISK" ] || fail "Cannot determine the whole disk that holds the installation medium (source device: $BOOT_SRC). To avoid writing to the wrong disk, installation stopped."
 
 # 3) 候选硬盘 = 所有磁盘 - 启动介质所在盘
 DISKS=""
@@ -75,16 +80,17 @@ done
 # 4) 必须恰好 1 块候选硬盘
 set -- $DISKS
 if [ "$#" -eq 0 ]; then
-  fail "除了启动介质（$BOOT_DISK）之外，没有检测到任何可安装的硬盘。请接好硬盘（主板硬盘或 USB 硬盘均可）后重新安装。"
+  fail "No installable hard disk was found besides the boot medium (disk $BOOT_DISK). Connect the disk you want to install Debian on (an internal disk or a USB disk), then boot the installer again."
 fi
 if [ "$#" -ne 1 ]; then
   LIST=""
   for d in $DISKS; do
     LIST="$LIST
-    $d（约 $(size_mb "$d") MB）"
+- $d (about $(size_mb "$d") MB)"
   done
-  fail "检测到 $# 块候选硬盘，规则要求恰好 1 块（启动盘 $BOOT_DISK 已自动排除）。候选：$LIST
-    请只保留一块要装系统的硬盘（主板硬盘或 USB 硬盘都行），其余硬盘先拔掉，再重新启动安装。"
+  fail "Found $# candidate disks, but exactly 1 is required. The disk holding the boot medium ($BOOT_DISK) was excluded automatically. Candidates:$LIST
+
+Keep only the disk you want to install Debian on (unplug the others), then boot the installer again."
 fi
 DISK="$1"
 
@@ -107,7 +113,12 @@ if [ "$ALLOW_REINSTALL" != "1" ]; then
       HAS_FS="$HAS_FS $p($t)"
     fi
   done
-  [ -z "$HAS_FS" ] || fail "磁盘 $DISK 上已有分区/文件系统：$HAS_FS（很可能是旧系统或存有数据），默认拒绝清盘；确实要清空重装，请把 profile 里的 ALLOW_REINSTALL 改为 1 后重新构建镜像。"
+  if [ -n "$HAS_FS" ]; then
+    fail "Disk $DISK already contains partitions/filesystems:$HAS_FS
+This looks like an existing system or a disk with data, so the installer refuses to erase it by default.
+
+To erase this disk and reinstall anyway: set ALLOW_REINSTALL=1 in profiles/base/profile.env (or tick 'Allow overwrite/reinstall' in the plugin), rebuild the ISO, then boot it again."
+  fi
 fi
 
 # 6) 设置自动分区与 GRUB 的目标盘（UEFI / BIOS 由安装器按当前启动方式自动选择）

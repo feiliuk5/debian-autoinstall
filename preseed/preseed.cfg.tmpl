@@ -79,5 +79,5 @@ d-i debian-installer/exit/poweroff boolean true
 # ---------- 写盘前保险校验（UEFI/BIOS 自动识别 / 排除启动盘后唯一候选硬盘 / 防重装）----------
 d-i partman/early_command string sh /cdrom/extra/guard.sh
 
-# ---------- 安装后注入：overlay 配置 + 离线池 + post.sh（把检测到的有线网卡名一起传进去）----------
-d-i preseed/late_command string cp -a /cdrom/extra/overlay/. /target/; cp -a /cdrom/extra /target/opt/autoinstall; ls /sys/class/net 2>/dev/null | grep -v -E '^(lo$|tailscale|docker|veth|br-|wg|tun|dummy)' | head -n1 > /target/opt/autoinstall/nic; in-target sh /opt/autoinstall/post.sh
+# ---------- 安装后注入：overlay 配置 + 离线池 + post.sh（late.sh 负责复制、执行，失败时屏幕显示原因并停住、不自动关机）----------
+d-i preseed/late_command string sh /cdrom/extra/late.sh

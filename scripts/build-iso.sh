@@ -119,6 +119,10 @@ if ! xorriso -osirrox on -indev "$OUT" -extract /preseed.cfg "$VERIFY/preseed.cf
   echo "产物校验失败：无法从 ISO 提取 /preseed.cfg"; exit 1
 fi
 grep -q 'partman/early_command' "$VERIFY/preseed.cfg" || { echo "产物校验失败：ISO 内 preseed.cfg 内容不对"; exit 1; }
+grep -q 'preseed/late_command string sh /cdrom/extra/late.sh' "$VERIFY/preseed.cfg" || { echo "产物校验失败：preseed.cfg 的 late_command 未指向 /cdrom/extra/late.sh"; exit 1; }
+for f in guard.sh late.sh post.sh stop-screen.sh; do
+  [ -f "$ROOT/build/extra/$f" ] || { echo "产物校验失败：build/extra 缺少 $f"; exit 1; }
+done
 while IFS= read -r rel; do
   [ -n "$rel" ] || continue
   mkdir -p "$VERIFY/$(dirname "$rel")"
