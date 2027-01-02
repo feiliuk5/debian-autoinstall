@@ -58,7 +58,10 @@ git add profiles/work-01 && git commit -m "add work-01" && git push
 # Actions → build-iso → profile 填 work-01
 ```
 
-只想临时多装几个包：不用建 profile，`extra_packages` 填上即可。
+只想临时多装几个包：不用建 profile，`extra_packages` 填上即可（只填 Debian 包名，多个用空格或逗号分隔）。
+注意：`frp` / `tailscale` / `headscale` 由 `profile.env` 的开关控制（来自第三方源，不在 Debian 镜像里），
+`task-ssh-server` 等任务包由脚本自动加入——这些名字填进 `extra_packages` 会被忽略并打印提示（不会让构建失败）；
+重复填已在清单里的普通包（如 `fail2ban`、`curl`）会自动去重，没有影响。
 
 ## 默认 profile（base）装了什么
 

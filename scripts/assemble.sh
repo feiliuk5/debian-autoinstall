@@ -21,7 +21,36 @@ set +a
 : "${ALLOW_REINSTALL:=0}"
 : "${SUDO_NOPASSWD:=0}"
 : "${USER_FULLNAME:=$USERNAME}"
-EXTRA_PACKAGES="$(echo "$EXTRA_PACKAGES" | tr ',' ' ')"
+EXTRA_PACKAGES="${EXTRA_PACKAGES//,/ }"
+EXTRA_PACKAGES="${EXTRA_PACKAGES//;/ }"
+EXTRA_PACKAGES="${EXTRA_PACKAGES//，/ }"
+EXTRA_PACKAGES="${EXTRA_PACKAGES//；/ }"
+
+# 清洗追加安装包，避免在 workflow 输入框里重复填写自带软件把构建搞崩：
+# - frp / tailscale / headscale 由 profile 开关提供（包里来自第三方源/GitHub，Debian 镜像里没有），
+#   task-ssh-server / task-standard 由脚本自动处理；填进追加列表会让 build-pool 去 Debian 镜像
+#   找不存在的包 -> 整个构建失败。这里直接忽略并打印提示。
+# - 只接受 Debian 包名字符（小写字母、数字、+ - .），其余非法内容忽略。
+# - 重复填写已在清单里的普通包（如 fail2ban / curl）没关系，后面会去重。
+EXTRA_RAW="$EXTRA_PACKAGES"
+EXTRA_PACKAGES=""
+for p in $EXTRA_RAW; do
+  lp="$(printf '%s' "$p" | tr 'A-Z' 'a-z')"
+  case "$lp" in
+    frp|tailscale|headscale|task-ssh-server|task-standard)
+      echo "assemble: 忽略追加包 '$p'（这是自带配置：frp/tailscale/headscale 请用 profile 开关，任务包由脚本自动加入）"
+      continue ;;
+  esac
+  if ! printf '%s' "$lp" | grep -Eq '^[a-z0-9][a-z0-9+.-]+$'; then
+    echo "assemble: 忽略非法包名 '$p'（只支持 Debian 包名，多个用空格或逗号分隔）"
+    continue
+  fi
+  EXTRA_PACKAGES="$EXTRA_PACKAGES $lp"
+done
+if [ -n "$EXTRA_PACKAGES" ]; then
+  EXTRA_PACKAGES="$(printf '%s\n' $EXTRA_PACKAGES | awk 'NF && !seen[$0]++' | paste -sd ' ' -)"
+fi
+
 export TIMEZONE USER_FULLNAME USERNAME
 export SUITE="$DEBIAN_SUITE"
 
