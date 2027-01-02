@@ -4,12 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       profile:
-        description: 'profile 名（profiles/ 下的目录，如 base）'
+        description: 'profile 名（profiles/ 下的目录，如 base）；目标 Debian 版本、软件开关都写在 profile.env 里'
         required: false
         default: 'base'
         type: string
       extra_packages:
-        description: '本次临时追加的包（空格或逗号分隔）'
+        description: '本次临时追加的包（空格或逗号分隔；frp/tailscale/headscale 请用 profile 开关）'
         required: false
         default: ''
         type: string
@@ -19,7 +19,7 @@ on:
         default: true
         type: boolean
       smoke:
-        description: '发布前先用 QEMU 跑一遍无人值守安装冒烟测试（通过才发布）'
+        description: '发布前先用 QEMU 跑一遍无人值守安装冒烟测试（UEFI + BIOS 各一次，通过才发布）'
         required: false
         default: true
         type: boolean
@@ -47,11 +47,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: 校验 profile
+      - name: 校验 profile（解析目标 Debian 版本 12/13）
         run: |
+          set -euo pipefail
           if [ ! -f "profiles/${PROFILE}/profile.env" ]; then
             echo "::error::profile 不存在: ${PROFILE}"; ls profiles; exit 1
           fi
+          set -a; . "profiles/${PROFILE}/profile.env"; set +a
+          case "${DEBIAN_RELEASE:-13}" in
+            12|bookworm) DEBIAN_RELEASE=12; DEBIAN_SUITE=bookworm ;;
+            13|trixie)   DEBIAN_RELEASE=13; DEBIAN_SUITE=trixie ;;
+            *) echo "::error::DEBIAN_RELEASE 只能是 12 或 13（当前：${DEBIAN_RELEASE:-未设置}）"; exit 1 ;;
+          esac
+          echo "DEBIAN_RELEASE=$DEBIAN_RELEASE" >> "$GITHUB_ENV"
+          echo "DEBIAN_SUITE=$DEBIAN_SUITE" >> "$GITHUB_ENV"
+          echo "目标系统：Debian $DEBIAN_RELEASE（$DEBIAN_SUITE）"
           cat "profiles/${PROFILE}/profile.env"
 
       - name: 组装构建目录（渲染 preseed / 包清单 / flags）
@@ -60,10 +70,11 @@ jobs:
       - name: 构建离线池（Debian 镜像 → pool）
         run: |
           docker run --rm \
+            -e SUITE="${DEBIAN_SUITE}" \
             -v "$PWD/build/extra/pool":/pool \
             -v "$PWD/build/pool-apt-packages":/packages.list:ro \
             -v "$PWD/scripts":/scripts:ro \
-            debian:trixie bash /scripts/build-pool.sh /pool /packages.list
+            "debian:${DEBIAN_SUITE}" bash /scripts/build-pool.sh /pool /packages.list
 
       - name: 拉取第三方软件（tailscale / headscale / frp）
         env:
@@ -72,7 +83,7 @@ jobs:
 
       - name: 生成离线池索引（Packages / Packages.gz）
         run: |
-          docker run --rm -v "$PWD/build/extra/pool":/pool debian:trixie bash -c '
+          docker run --rm -v "$PWD/build/extra/pool":/pool "debian:${DEBIAN_SUITE}" bash -c '
             set -euo pipefail
             apt-get update -qq >/dev/null
             apt-get install -y -qq --no-install-recommends apt-utils >/dev/null
@@ -84,15 +95,15 @@ jobs:
       - name: 校验离线池自洽（真实 base + 仅本地源 dry-run）
         run: |
           PACKAGES=$(tr '\n' ' ' < build/extra/chroot-packages)
-          docker run --privileged --rm -e PACKAGES="$PACKAGES" \
+          docker run --privileged --rm -e PACKAGES="$PACKAGES" -e SUITE="${DEBIAN_SUITE}" \
             -v "$PWD/build/extra/pool":/pool:ro \
             -v "$PWD/scripts":/scripts:ro \
-            debian:trixie bash /scripts/verify-pool.sh
+            "debian:${DEBIAN_SUITE}" bash /scripts/verify-pool.sh
 
       - name: 修正构建目录属主
         run: sudo chown -R "$(id -u):$(id -g)" build
 
-      - name: 解析当前 Debian netinst 版本
+      - name: 解析 Debian 12/13 最新的 netinst 版本
         id: resolve
         run: bash scripts/resolve-iso.sh
 
@@ -106,9 +117,10 @@ jobs:
         env:
           ISO_NAME: ${{ steps.resolve.outputs.iso-name }}
           ISO_SHA256: ${{ steps.resolve.outputs.iso-sha256 }}
+          ISO_BASE_URL: ${{ steps.resolve.outputs.iso-base-url }}
         run: bash scripts/fetch-iso.sh "$ISO_NAME" "$ISO_SHA256"
 
-      - name: 注入并重打包 ISO
+      - name: 注入并重打包 ISO（UEFI GRUB + BIOS isolinux 双引导）
         env:
           ISO_NAME: ${{ steps.resolve.outputs.iso-name }}
           ISO_SHA256: ${{ steps.resolve.outputs.iso-sha256 }}
@@ -124,8 +136,18 @@ jobs:
           sudo apt-get install -y -qq qemu-system-x86 ovmf socat kpartx netpbm
           echo "kvm: $(ls -l /dev/kvm 2>/dev/null || echo '不可用，将用 TCG 软件模拟')"
 
-      - name: QEMU 无人值守冒烟测试（无网络/空盘/装完自动关机 + 磁盘内容校验）
+      - name: QEMU 无人值守冒烟测试 · UEFI（无网络/空盘/装完自动关机 + 磁盘内容校验）
         if: env.SMOKE == 'true'
+        env:
+          SMOKE_FIRMWARE: uefi
+          SMOKE_WORK: work-smoke/uefi
+        run: bash scripts/smoke-qemu.sh dist/*.iso
+
+      - name: QEMU 无人值守冒烟测试 · BIOS（无网络/空盘/装完自动关机 + 磁盘内容校验）
+        if: env.SMOKE == 'true'
+        env:
+          SMOKE_FIRMWARE: bios
+          SMOKE_WORK: work-smoke/bios
         run: bash scripts/smoke-qemu.sh dist/*.iso
 
       - name: 上传冒烟测试日志（排查用）
@@ -134,12 +156,12 @@ jobs:
         with:
           name: smoke-logs-run${{ github.run_number }}
           path: |
-            work-smoke/summary.txt
-            work-smoke/qemu.log
-            work-smoke/serial.log
-            work-smoke/qemu-debug.log
-            work-smoke/screens/*.png
-            work-smoke/screens/*.ppm
+            work-smoke/*/summary.txt
+            work-smoke/*/qemu.log
+            work-smoke/*/serial.log
+            work-smoke/*/qemu-debug.log
+            work-smoke/*/screens/*.png
+            work-smoke/*/screens/*.ppm
           if-no-files-found: ignore
           retention-days: 14
 

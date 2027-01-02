@@ -27,7 +27,7 @@ chmod -R u+rwX "$WORK/iso-in"
 cp "$ROOT/build/preseed.cfg" "$WORK/iso-in/preseed.cfg"
 cp -a "$ROOT/build/extra" "$WORK/iso-in/extra"
 
-# 3) 修改 GRUB 配置（UEFI 走 boot/grub；BIOS 的 isolinux 不支持，guard 会拒绝非 UEFI 启动）
+# 3) 修改 GRUB 配置（UEFI 走 boot/grub）；BIOS 的 isolinux 在 3.4 单独处理
 PARAMS="auto=true priority=critical preseed/file=/cdrom/preseed.cfg locale=en_US.UTF-8 keymap=us"
 PATCHED_LIST="$WORK/patched.txt"; : > "$PATCHED_LIST"
 LIST="$( (cd "$WORK/iso-in" && { find boot/grub -type f -name '*.cfg' 2>/dev/null || true; grep -rl 'install.amd/vmlinuz' boot 2>/dev/null || true; } | sort -u) )"
@@ -57,7 +57,36 @@ if [ -f "$WORK/iso-in/install.amd/initrd.gz" ]; then echo "[iso] 文本安装器
 if ! grep -rq 'preseed/file=/cdrom/preseed.cfg' "$WORK/iso-in/boot"; then
   echo "GRUB 配置补丁未生效（没找到 /install.amd/vmlinuz 的 linux 行），终止"; exit 1
 fi
-echo "[iso] 已打补丁的 GRUB 配置："; cat "$PATCHED_LIST"
+
+# 3.4) BIOS 引导（isolinux）：Debian netinst 的 BIOS 菜单默认停在图形安装并等待用户选择，
+#      这里直接改写成"无菜单、直接进无人值守文本安装"，与 UEFI 的 GRUB 补丁效果一致。
+#      Debian 12/13 的 BIOS 配置都在 ISO 根目录 /isolinux/（也兼容 boot/isolinux/）。
+ISOLINUX_DIR=""
+for cand in isolinux boot/isolinux; do
+  if [ -f "$WORK/iso-in/$cand/isolinux.cfg" ]; then ISOLINUX_DIR="$cand"; break; fi
+done
+if [ -n "$ISOLINUX_DIR" ]; then
+  if [ ! -f "$WORK/iso-in/install.amd/initrd.gz" ]; then
+    echo "未找到文本安装器 /install.amd/initrd.gz，无法生成 BIOS 自动安装配置，终止"; exit 1
+  fi
+  cat > "$WORK/iso-in/$ISOLINUX_DIR/isolinux.cfg" <<EOF
+# 由 debian-autoinstall 生成：BIOS 引导直接进入无人值守文本安装（不再显示菜单）
+path
+prompt 0
+timeout 0
+default auto
+label auto
+  kernel /install.amd/vmlinuz
+  append $PARAMS vga=788 initrd=/install.amd/initrd.gz --- quiet
+EOF
+  grep -q 'preseed/file=/cdrom/preseed.cfg' "$WORK/iso-in/$ISOLINUX_DIR/isolinux.cfg" || { echo "BIOS 引导配置生成失败"; exit 1; }
+  echo "$ISOLINUX_DIR/isolinux.cfg" >> "$PATCHED_LIST"
+  echo "[iso] BIOS 引导配置已改写：/$ISOLINUX_DIR/isolinux.cfg -> 直接自动安装"
+else
+  echo "警告：ISO 里没找到 isolinux.cfg，输出 ISO 将无法从 BIOS 启动（UEFI 不受影响）"
+fi
+
+echo "[iso] 已打补丁的引导配置："; cat "$PATCHED_LIST"
 
 # 4) 重建 md5sum.txt（排除它自己）
 echo "[iso] 计算 md5sum.txt"
@@ -97,9 +126,11 @@ while IFS= read -r rel; do
     echo "产物校验失败：无法从 ISO 提取 /$rel"; exit 1
   fi
 done < "$PATCHED_LIST"
-grep -rq 'preseed/file=/cdrom/preseed.cfg' "$VERIFY" || { echo "产物校验失败：ISO 内 GRUB 配置未带自动安装参数"; exit 1; }
-xorriso -indev "$OUT" -report_el_torito plain 2>/dev/null | grep -qi 'efi' || { echo "产物校验失败：输出 ISO 缺少 UEFI 引导条目"; exit 1; }
-echo "[iso] 产物自检通过：preseed/extra/池(${ISO_DEBS} debs)/GRUB/UEFI 引导均在位"
+grep -rq 'preseed/file=/cdrom/preseed.cfg' "$VERIFY" || { echo "产物校验失败：ISO 内引导配置未带自动安装参数"; exit 1; }
+ELTORITO="$(xorriso -indev "$OUT" -report_el_torito plain 2>/dev/null || true)"
+printf '%s\n' "$ELTORITO" | grep -qi 'efi' || { echo "产物校验失败：输出 ISO 缺少 UEFI 引导条目"; exit 1; }
+printf '%s\n' "$ELTORITO" | grep -qi 'bios' || { echo "产物校验失败：输出 ISO 缺少 BIOS(El Torito) 引导条目"; exit 1; }
+echo "[iso] 产物自检通过：preseed/extra/池(${ISO_DEBS} debs)/GRUB(UEFI)/isolinux(BIOS)/双引导均在位"
 
 # 7) 校验文件与 BUILDINFO
 ( cd "$DIST" && sha256sum "$(basename "$OUT")" > "$(basename "$OUT").sha256" )
@@ -116,6 +147,10 @@ SIZE_MB=$(du -m "$OUT" | cut -f1)
   echo "thirdparty:"
   if [ -f build/thirdparty-versions.txt ]; then sed 's/^/  - /' build/thirdparty-versions.txt; fi
   echo "config:"
+  echo "  debian_release: ${DEBIAN_RELEASE:-13}"
+  echo "  debian_suite: ${SUITE:-}"
+  echo "  boot_mode: auto"
+  echo "  disk_rule: exclude-boot-medium+single-candidate"
   echo "  hostname: ${HOSTNAME:-}"
   echo "  username: ${USERNAME:-}"
   echo "  locale: ${LOCALE:-}"

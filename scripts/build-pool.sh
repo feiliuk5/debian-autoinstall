@@ -1,13 +1,14 @@
 #!/bin/bash
-# 在 debian:trixie 容器内执行：从 Debian 镜像下载全部需要的 .deb 到 /pool
+# 在 debian:<suite> 容器内执行：从 Debian 镜像下载全部需要的 .deb 到 /pool
 # 用法：bash build-pool.sh <pool_dir> <packages_file>
 set -euo pipefail
 POOL="${1:-/pool}"
 LIST="${2:-/packages.list}"
+SUITE="${SUITE:-trixie}"
 export DEBIAN_FRONTEND=noninteractive
 
-cat > /etc/apt/sources.list <<'EOF'
-deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+cat > /etc/apt/sources.list <<EOF
+deb http://deb.debian.org/debian ${SUITE} main contrib non-free non-free-firmware
 EOF
 rm -f /etc/apt/sources.list.d/*.sources 2>/dev/null || true
 # docker 镜像自带清理钩子，会删 /var/cache/apt/archives，这里必须去掉

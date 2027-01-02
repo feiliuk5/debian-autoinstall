@@ -14,6 +14,9 @@ set -a
 . "profiles/$PROFILE/profile.env"
 set +a
 
+# profile.env 里的 DEBIAN_RELEASE（12 / 13）决定 suite（bookworm / trixie），再算一次
+resolve_debian_suite || exit 1
+
 : "${TAILSCALE:=0}"
 : "${HEADSCALE:=0}"
 : "${FRP:=0}"
@@ -86,6 +89,7 @@ fi
 {
   echo "PROFILE=$PROFILE"
   echo "PROFILE_DESC=\"${PROFILE_DESC:-}\""
+  echo "DEBIAN_RELEASE=$DEBIAN_RELEASE"
   echo "SUITE=$DEBIAN_SUITE"
   echo "HOSTNAME=$HOSTNAME"
   echo "USERNAME=$USERNAME"
@@ -124,4 +128,4 @@ list_pkgs() { sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$@
 } | awk '!seen[$0]++' > "$BUILD/extra/chroot-packages"
 cp "$BUILD/extra/chroot-packages" "$BUILD/chroot-packages"
 
-echo "assemble ok: profile=$PROFILE mirror-pkgs=$(wc -l < "$BUILD/pool-apt-packages") chroot-pkgs=$(wc -l < "$BUILD/chroot-packages")"
+echo "assemble ok: profile=$PROFILE debian=${DEBIAN_RELEASE}(${DEBIAN_SUITE}) mirror-pkgs=$(wc -l < "$BUILD/pool-apt-packages") chroot-pkgs=$(wc -l < "$BUILD/chroot-packages")"

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# QEMU + OVMF 冒烟测试：模拟一台 UEFI、单盘、无网络的机器，把 ISO 当光驱插着，
-# 全程无人值守，等待安装器自己关机；然后把虚拟磁盘挂起来逐项校验装出来的系统。
+# QEMU 冒烟测试：模拟一台单盘、无网络的机器，把 ISO 当光驱插着，全程无人值守，等待安装器自己关机；
+# 然后把虚拟磁盘挂起来逐项校验装出来的系统。默认用 OVMF 固件走 UEFI，可用 SMOKE_FIRMWARE=bios 测传统 BIOS 引导。
 #
 # 用法: bash scripts/smoke-qemu.sh <iso>        （或 ISO=/path/to.iso bash scripts/smoke-qemu.sh）
 # 环境变量:
 #   SMOKE_WORK             工作目录（默认 ./work-smoke）
+#   SMOKE_FIRMWARE         uefi（默认，OVMF）| bios（SeaBIOS 传统引导）
 #   SMOKE_TIMEOUT_MINUTES  最长等待分钟数（默认 60）
 #   SMOKE_MEM / SMOKE_CPUS / SMOKE_DISK_GB  虚拟机规格（默认 3072 / 4 / 20）
-# 依赖: qemu-system-x86_64 qemu-img socat kpartx xorriso blkid blkid(mount) pnmtopng(可选)
+# 依赖: qemu-system-x86_64 qemu-img socat kpartx xorriso blkid od pnmtopng(可选)
 set -uo pipefail
 
 ISO="${1:-${ISO:-}}"
@@ -37,24 +38,33 @@ xorriso -osirrox on -indev "$ISO" -extract /extra "$WORK/iso-meta" >/dev/null 2>
 . "$WORK/iso-meta/flags"
 HOSTNAME_EXPECT="${HOSTNAME:-debian}"
 USERNAME_EXPECT="${USERNAME:-debian}"
-say "[smoke] profile=${PROFILE:-?} hostname=${HOSTNAME_EXPECT} user=${USERNAME_EXPECT} tailscale=${TAILSCALE:-0} headscale=${HEADSCALE:-0} frp=${FRP:-0} keep_pool=${KEEP_POOL:-0}"
+say "[smoke] profile=${PROFILE:-?} debian=${DEBIAN_RELEASE:-?}(${SUITE:-?}) hostname=${HOSTNAME_EXPECT} user=${USERNAME_EXPECT} tailscale=${TAILSCALE:-0} headscale=${HEADSCALE:-0} frp=${FRP:-0} keep_pool=${KEEP_POOL:-0}"
 
 # ---------- 1) 固件与加速方式 ----------
+FIRMWARE="${SMOKE_FIRMWARE:-uefi}"
+case "$FIRMWARE" in
+  uefi|bios) ;;
+  *) echo "SMOKE_FIRMWARE 只能是 uefi 或 bios（当前：$FIRMWARE）"; exit 2 ;;
+esac
+say "[smoke] 启动方式: $FIRMWARE（$([ "$FIRMWARE" = uefi ] && echo OVMF/UEFI || echo SeaBIOS/BIOS)）"
+
 BIOS=""; CODE=""; VARS=""
-for c in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.fd; do
-  [ -f "$c" ] || continue
-  v="${c/CODE/VARS}"
-  if [ -f "$v" ]; then CODE="$c"; VARS="$v"; break; fi
-done
-if [ -z "$CODE" ]; then
-  for b in /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd /usr/share/OVMF/OVMF_CODE.fd; do
-    [ -f "$b" ] && { BIOS="$b"; break; }
+if [ "$FIRMWARE" = "uefi" ]; then
+  for c in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/ovmf/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2/x64/OVMF_CODE.fd; do
+    [ -f "$c" ] || continue
+    v="${c/CODE/VARS}"
+    if [ -f "$v" ]; then CODE="$c"; VARS="$v"; break; fi
   done
+  if [ -z "$CODE" ]; then
+    for b in /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd /usr/share/OVMF/OVMF_CODE.fd; do
+      [ -f "$b" ] && { BIOS="$b"; break; }
+    done
+  fi
+  [ -n "$CODE$BIOS" ] || { echo "找不到 OVMF 固件（apt install ovmf）"; exit 2; }
 fi
-[ -n "$CODE$BIOS" ] || { echo "找不到 OVMF 固件（apt install ovmf）"; exit 2; }
 
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then ACCEL="kvm"; ACCEL_OPTS=(-accel kvm); else ACCEL="tcg"; ACCEL_OPTS=(-accel tcg,thread=multi); fi
-say "[smoke] 加速方式: $ACCEL；固件: ${CODE:-$BIOS}"
+say "[smoke] 加速方式: $ACCEL；固件: $([ "$FIRMWARE" = uefi ] && echo "${CODE:-$BIOS}" || echo SeaBIOS)"
 
 QARGS=(-name autoinstall-smoke -machine q35 "${ACCEL_OPTS[@]}" -cpu max -smp "$CPUS" -m "$MEM"
   -rtc base=utc
@@ -66,11 +76,13 @@ QARGS=(-name autoinstall-smoke -machine q35 "${ACCEL_OPTS[@]}" -cpu max -smp "$C
   -monitor "unix:$WORK/monitor.sock,server,nowait"
   -serial "file:$WORK/serial.log"
   -D "$WORK/qemu-debug.log")
-if [ -n "$BIOS" ]; then
-  QARGS+=(-bios "$BIOS")
-else
-  cp "$VARS" "$WORK/OVMF_VARS.fd"
-  QARGS+=(-drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd")
+if [ "$FIRMWARE" = "uefi" ]; then
+  if [ -n "$BIOS" ]; then
+    QARGS+=(-bios "$BIOS")
+  else
+    cp "$VARS" "$WORK/OVMF_VARS.fd"
+    QARGS+=(-drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$WORK/OVMF_VARS.fd")
+  fi
 fi
 qemu-img create -q -f raw "$WORK/disk.img" "${DISK_GB}G"
 
@@ -169,7 +181,11 @@ STATUS="$R/var/lib/dpkg/status"
 
 say "[smoke] ---- 开始校验装好的系统 ----"
 chk "根文件系统为 ext4" test "$ROOT_FS" = "ext4"
-chk "存在 ESP（vfat）分区" test -n "$ESP_DEV"
+if [ "$FIRMWARE" = "uefi" ]; then
+  chk "存在 ESP（vfat）分区（UEFI 模式）" test -n "$ESP_DEV"
+else
+  chk "BIOS 模式不创建 ESP（无 vfat 分区）" test -z "$ESP_DEV"
+fi
 chk "目标系统已完整安装（/etc/debian_version）" test -s "$R/etc/debian_version"
 chk "grub.cfg 已生成" test -s "$R/boot/grub/grub.cfg"
 chk "主机名 = $HOSTNAME_EXPECT" sudo grep -qx "$HOSTNAME_EXPECT" "$R/etc/hostname"
@@ -210,10 +226,18 @@ fi
 chk "overlay: /etc/frp/frpc.toml.example 已落地" test -f "$R/etc/frp/frpc.toml.example"
 chk "overlay: /etc/fail2ban/jail.local 已落地" test -f "$R/etc/fail2ban/jail.local"
 chk "overlay: /etc/issue 已落地" test -f "$R/etc/issue"
-chk "fstab 同时含 vfat(ESP) 与 ext4 根" sudo sh -c "grep -q 'vfat' '$R/etc/fstab' && grep -q 'ext4' '$R/etc/fstab'"
-chk "ESP 内有 shimx64.efi" sudo sh -c "find '$E/EFI' -iname 'shimx64.efi*' 2>/dev/null | grep -q ."
-chk "ESP 内有 grubx64.efi" sudo sh -c "find '$E/EFI' -iname 'grubx64.efi' 2>/dev/null | grep -q ."
-chk "ESP 内有 Debian 启动目录 EFI/debian" test -d "$E/EFI/debian"
+if [ "$FIRMWARE" = "uefi" ]; then
+  chk "fstab 同时含 vfat(ESP) 与 ext4 根" sudo sh -c "grep -q 'vfat' '$R/etc/fstab' && grep -q 'ext4' '$R/etc/fstab'"
+  chk "ESP 内有 shimx64.efi" sudo sh -c "find '$E/EFI' -iname 'shimx64.efi*' 2>/dev/null | grep -q ."
+  chk "ESP 内有 grubx64.efi" sudo sh -c "find '$E/EFI' -iname 'grubx64.efi' 2>/dev/null | grep -q ."
+  chk "ESP 内有 Debian 启动目录 EFI/debian" test -d "$E/EFI/debian"
+else
+  chk "fstab 仅 ext4 根（BIOS 模式无 vfat）" sudo sh -c "grep -q 'ext4' '$R/etc/fstab' && ! grep -q 'vfat' '$R/etc/fstab'"
+  chk "grub-pc 已安装（BIOS 引导加载器）" sudo grep -qx "Package: grub-pc" "$STATUS"
+  chk "grub-efi-amd64 未安装（BIOS 模式）" sudo sh -c "! grep -qx 'Package: grub-efi-amd64' '$STATUS'"
+  chk "target 有 grub i386-pc 模块" test -d "$R/boot/grub/i386-pc"
+  chk "磁盘带 MBR 引导签名（0x55AA）" test "$(od -An -tx1 -j 510 -N 2 "$WORK/disk.img" 2>/dev/null | tr -d ' \n')" = "55aa"
+fi
 
 # 包清单里每一个包都必须真的装上
 MISSING=""

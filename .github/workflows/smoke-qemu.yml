@@ -13,6 +13,11 @@ on:
         required: false
         default: '60'
         type: string
+      firmware:
+        description: '固件模式：both（UEFI+BIOS）/ uefi / bios；老镜像只支持 uefi'
+        required: false
+        default: 'both'
+        type: string
 
 permissions:
   contents: read
@@ -40,8 +45,21 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.iso' --pattern '*.sha256' --dir smoke-input
           cd smoke-input && sha256sum -c *.sha256
 
-      - name: QEMU 无人值守冒烟安装测试
+      - name: QEMU 无人值守冒烟安装测试 · UEFI
+        if: inputs.firmware == 'both' || inputs.firmware == 'uefi'
         env:
+          SMOKE_FIRMWARE: uefi
+          SMOKE_WORK: work-smoke/uefi
+          SMOKE_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+        run: |
+          ISO=$(ls smoke-input/*.iso | head -n 1)
+          bash scripts/smoke-qemu.sh "$ISO"
+
+      - name: QEMU 无人值守冒烟安装测试 · BIOS
+        if: inputs.firmware == 'both' || inputs.firmware == 'bios'
+        env:
+          SMOKE_FIRMWARE: bios
+          SMOKE_WORK: work-smoke/bios
           SMOKE_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
         run: |
           ISO=$(ls smoke-input/*.iso | head -n 1)
@@ -53,10 +71,10 @@ jobs:
         with:
           name: smoke-qemu-${{ github.run_number }}
           path: |
-            work-smoke/summary.txt
-            work-smoke/qemu.log
-            work-smoke/serial.log
-            work-smoke/qemu-debug.log
-            work-smoke/screens/*.png
+            work-smoke/*/summary.txt
+            work-smoke/*/qemu.log
+            work-smoke/*/serial.log
+            work-smoke/*/qemu-debug.log
+            work-smoke/*/screens/*.png
           if-no-files-found: ignore
           retention-days: 14

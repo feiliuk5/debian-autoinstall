@@ -1,10 +1,11 @@
 #!/bin/bash
-# 在 --privileged 的 debian:trixie 容器里执行：
+# 在 --privileged 的 debian:<suite> 容器里执行：
 # 用官方 debootstrap 造一个与安装器一致的 base（required+important），
 # 只挂 /pool 这个本地源，dry-run 安装目标系统的全部包 —— 验证离线池自洽。
-# 环境变量 PACKAGES：空格分隔的包名列表
+# 环境变量 PACKAGES：空格分隔的包名列表；SUITE：bookworm / trixie（默认 trixie）
 set -euo pipefail
-echo "[verify] PACKAGES=$PACKAGES"
+SUITE="${SUITE:-trixie}"
+echo "[verify] SUITE=$SUITE PACKAGES=$PACKAGES"
 export DEBIAN_FRONTEND=noninteractive
 
 apt-get update -qq
@@ -12,7 +13,7 @@ apt-get install -y -qq debootstrap >/dev/null
 
 ROOTFS=/rootfs
 rm -rf "$ROOTFS"
-debootstrap --arch=amd64 trixie "$ROOTFS" http://deb.debian.org/debian >/dev/null
+debootstrap --arch=amd64 "$SUITE" "$ROOTFS" http://deb.debian.org/debian >/dev/null
 
 rm -f "$ROOTFS/etc/apt/sources.list"
 rm -f "$ROOTFS"/etc/apt/sources.list.d/* 2>/dev/null || true

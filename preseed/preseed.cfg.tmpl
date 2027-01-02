@@ -1,4 +1,4 @@
-### Debian 无人值守 · 完全离线 · UEFI 单盘 · 装完自动关机
+### Debian 无人值守 · 完全离线 · UEFI/BIOS 自动 + 单盘 · 装完自动关机
 ### 占位符（花括号变量）由 scripts/assemble.sh 用 envsubst 渲染，不要手写死值
 
 # ---------- 本地化 ----------
@@ -44,7 +44,7 @@ d-i passwd/user-default-groups string audio cdrom video
 d-i user-setup/allow-password-weak boolean true
 d-i user-setup/encrypt-home boolean false
 
-# ---------- 分区：UEFI + 整盘自动（自动 ESP + ext4 根），目标盘由 guard.sh 动态注入 ----------
+# ---------- 分区：整盘自动（UEFI 自动建 ESP + ext4 根；BIOS 自动 MBR + ext4 根），目标盘由 guard.sh 动态注入 ----------
 d-i partman-auto/method string regular
 d-i partman-auto/choose_recipe select atomic
 d-i partman-efi/non_efi_system boolean true
@@ -76,7 +76,7 @@ d-i grub-installer/force-efi-extra-removable boolean false
 d-i finish-install/reboot_in_progress note
 d-i debian-installer/exit/poweroff boolean true
 
-# ---------- 写盘前保险校验（UEFI / 唯一内置盘 / 防重装）----------
+# ---------- 写盘前保险校验（UEFI/BIOS 自动识别 / 排除启动盘后唯一候选硬盘 / 防重装）----------
 d-i partman/early_command string sh /cdrom/extra/guard.sh
 
 # ---------- 安装后注入：overlay 配置 + 离线池 + post.sh（把检测到的有线网卡名一起传进去）----------
