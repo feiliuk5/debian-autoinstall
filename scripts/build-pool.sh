@@ -1,14 +1,25 @@
 #!/bin/bash
 # 在 debian:<suite> 容器内执行：从 Debian 镜像下载全部需要的 .deb 到 /pool
 # 用法：bash build-pool.sh <pool_dir> <packages_file>
+#
+# 要点：不能依赖容器里「已经装了什么」来决定下载哪些包——官方 debian:<suite>
+# 镜像自带安全更新版本的 base 包（例如 bookworm 镜像的 perl-base 已是
+# 5.36.0-7+deb12u4，而 bookworm 主线还是 u3），只开 debian 源会直接依赖冲突；
+# 而且容器已装的包不会进池，池就不自洽。这里统一：
+#   1) 源用 ${SUITE} + ${SUITE}-updates + ${SUITE}-security（与官方镜像一致）
+#   2) 用一个空的 dpkg status 解析依赖（当作什么都没装），把完整依赖闭包
+#      全部 --download-only 到 /pool，保证目标机离线安装时池是自洽的。
 set -euo pipefail
 POOL="${1:-/pool}"
 LIST="${2:-/packages.list}"
 SUITE="${SUITE:-trixie}"
 export DEBIAN_FRONTEND=noninteractive
+mkdir -p "$POOL"
 
 cat > /etc/apt/sources.list <<EOF
 deb http://deb.debian.org/debian ${SUITE} main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian ${SUITE}-updates main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian-security ${SUITE}-security main contrib non-free non-free-firmware
 EOF
 rm -f /etc/apt/sources.list.d/*.sources 2>/dev/null || true
 # docker 镜像自带清理钩子，会删 /var/cache/apt/archives，这里必须去掉
@@ -31,8 +42,18 @@ if [ -n "$MISSING" ]; then
   exit 1
 fi
 echo "[pool] standard=$(echo $STANDARD | wc -w) user=$(echo $USER_PKGS | wc -w)"
-echo "[pool] installing: $PKGS"
-apt-get install -y -o Dir::Cache::archives="$POOL" $PKGS
+
+# 用空 status 文件解析：忽略容器内已装包，按纯依赖闭包下载全部 .deb
+EMPTY_STATUS=/tmp/empty-dpkg-status
+: > "$EMPTY_STATUS"
+apt-get install -y --download-only \
+  -o Dir::State::status="$EMPTY_STATUS" \
+  -o Dir::Cache::archives="$POOL" \
+  $PKGS
 rm -rf "$POOL/partial" "$POOL/lock"
-dpkg-query -W -f='${Package} ${Version}\n' | sort > "$POOL/PACKAGES.txt"
+: > "$POOL/PACKAGES.txt"
+for f in "$POOL"/*.deb; do
+  dpkg-deb -f "$f" Package Version >> "$POOL/PACKAGES.txt"
+done
+sort -o "$POOL/PACKAGES.txt" "$POOL/PACKAGES.txt"
 echo "[pool] debs: $(ls -1 "$POOL"/*.deb | wc -l), size: $(du -sm "$POOL" | cut -f1) MB"
